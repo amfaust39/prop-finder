@@ -68,13 +68,7 @@ shows your remaining balance. Refresh on game days only, and lower
 Everything lives in `config.py`: which props to search, how many games to
 check, how many books must agree, and the minimum and maximum edge.
 
-## Other tools
 
-- `python track.py close` pulls closing prices shortly before tip-off (run it
-  15 to 40 minutes before games). `python track.py report` shows how your
-  leads compared to the closing price.
-- `python auto.py` refreshes on a schedule with a daily credit limit and can
-  post alerts to a Discord webhook (set `DISCORD_WEBHOOK` in `.env`).
 
 ## Limits to know about
 
