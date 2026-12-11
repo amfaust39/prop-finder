@@ -17,7 +17,7 @@ lose. If gambling stops being fun, call 1-800-GAMBLER.
 - Estimates a fair price from the other books (median of no-vig probabilities)
 - Flags bets with a +3% to +8% edge, with safety filters against bad data
 - Suggests a stake using quarter Kelly, capped at 2% of your bankroll
-- Shows last 5 games, minutes, and games against the opponent (NBA only)
+- Shows last 5 games and games against the opponent, this season and last (NBA and NFL).
 - Logs bets (paper or real) and tracks record, profit, and win rate
 - Tracks closing line value with `track.py`
 - Optional scheduled refreshes and Discord alerts with `auto.py`
@@ -76,8 +76,7 @@ check, how many books must agree, and the minimum and maximum edge.
   other books. Treat every lead as something to check, not a sure thing.
 - Before betting, confirm the player is active and the price still matches at
   the sportsbook.
-- Stats use the unofficial `nba_api` package, which can break or be rate
-  limited. NFL stats are not built yet.
+- Stats use the unofficial nba_api package and the nflverse data (nflreadpy). Either can break or be rate limited.
 - NFL props are often too thin to produce leads until game day.
 - Sportsbooks may limit accounts that win consistently.
 

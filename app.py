@@ -109,10 +109,13 @@ def credits_info(league):
 # ---------- player stats ----------
 
 def get_stats(league, player, market, line, game):
-    if league != "nba":
-        return {"error": "Stats are only built for NBA so far."}
-    import stats_nba
-    return stats_nba.last_five(player, market, line, game)
+    if league == "nba":
+        import stats_nba
+        return stats_nba.last_five(player, market, line, game)
+    if league == "nfl":
+        import stats_nfl
+        return stats_nfl.last_five(player, market, line, game)
+    return {"error": "No stats for this league."}
 
 
 # ---------- my bets log ----------
@@ -192,7 +195,7 @@ def delete_bet(data):
     return {"ok": len(kept) != len(bets)}
 
 
-# ---------- demo row ----------
+# ---------- demo rows ----------
 
 DEMO_BET = {
     "game": "Indiana Pacers @ Washington Wizards",
@@ -208,6 +211,22 @@ DEMO_BET = {
     "fair_odds": 2.18,
     "books_used": 5,
     "ev": 0.074,
+}
+
+DEMO_NFL = {
+    "game": "Kansas City Chiefs @ Cincinnati Bengals",
+    "event_id": "demo",
+    "commence": "2030-01-01T00:00:00Z",
+    "player": "Patrick Mahomes",
+    "market": "pass_yds",
+    "market_key": "player_pass_yds",
+    "side": "Over",
+    "line": 250.5,
+    "book": "Demo Book",
+    "odds": 1.95,
+    "fair_odds": 1.85,
+    "books_used": 5,
+    "ev": 0.054,
 }
 
 
@@ -243,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/data":
             self.send_json(load_saved(league))
         elif url.path == "/demo":
-            self.send_json(DEMO_BET)
+            self.send_json(DEMO_NFL if league == "nfl" else DEMO_BET)
         elif url.path == "/credits":
             self.send_json(credits_info(league))
         elif url.path == "/bets":

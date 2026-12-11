@@ -62,9 +62,10 @@
   can still lose. "Real chance" is how often the bet should win based on the
   other books. "Suggested bet" is a quarter of the Kelly amount, capped at 2% of
   your bankroll, because these chances are estimates and not exact.
-  The Stats button shows the player's last 5 games and his games this season
-  against the opponent (NBA only). These are small samples, so use them as
-  context, not a prediction. Log bet saves a lead to the My bets section below.
+  The Stats button shows the player's last 5 games and his games against the
+  opponent this season and last (NBA and NFL). These are small samples, so use
+  them as context, not a prediction. Log bet saves a lead to the My bets
+  section below.
 </div>
 <table>
   <thead><tr id="head"></tr></thead>
@@ -198,9 +199,10 @@ function didHit(value, line, side) {
 }
 
 function gamesTable(games, line, side) {
+  const showMinutes = games.length > 0 && games[0].minutes != null;
   const t = document.createElement("table");
   const hr = document.createElement("tr");
-  ["Date", "Game", "Result", "Minutes"].forEach(function (h) {
+  (showMinutes ? ["Date", "Game", "Result", "Minutes"] : ["Date", "Game", "Result"]).forEach(function (h) {
     const th = document.createElement("th");
     th.textContent = h;
     hr.appendChild(th);
@@ -212,7 +214,7 @@ function gamesTable(games, line, side) {
     tr.appendChild(cell(g.date));
     tr.appendChild(cell(g.matchup));
     tr.appendChild(cell(g.value + (hit ? "  (cleared)" : "  (missed)"), hit ? "over" : "under"));
-    tr.appendChild(cell(g.minutes));
+    if (showMinutes) tr.appendChild(cell(g.minutes));
     t.appendChild(tr);
   });
   return t;
@@ -232,14 +234,14 @@ function buildPanel(s, r) {
   const hits = s.games.filter(function (g) { return didHit(g.value, s.line, r.side); }).length;
   const sum = document.createElement("div");
   sum.textContent = "Average " + s.average + " | " + r.side + " " + s.line + " hit in " +
-    hits + " of " + s.games.length + " | average minutes " + s.avg_minutes;
+    hits + " of " + s.games.length + (s.avg_minutes != null ? " | average minutes " + s.avg_minutes : "");
   div.appendChild(sum);
 
   const m = s.matchup;
   if (m) {
     const mt = document.createElement("div");
-    mt.className = "section";mt.textContent = m.opponent ? ("Against " + m.opponent + " (this season and last)") : "Matchup history";
-    
+    mt.className = "section";
+    mt.textContent = m.opponent ? ("Against " + m.opponent + " (this season and last)") : "Matchup history";
     div.appendChild(mt);
 
     if (m.games && m.games.length > 0) {
@@ -266,7 +268,7 @@ function toggleStats(r) {
   if (openKey === k) { openKey = null; panelHtml = null; render(); return; }
   openKey = k;
   panelHtml = document.createElement("div");
-  panelHtml.textContent = "Loading from NBA.com... (up to 20 seconds)";
+  panelHtml.textContent = "Loading player stats... (up to 30 seconds)";
   render();
   const q = "league=" + leagueSelect.value + "&player=" + encodeURIComponent(r.player) +
     "&market=" + encodeURIComponent(r.market) + "&line=" + encodeURIComponent(r.line) +
@@ -494,7 +496,7 @@ leagueSelect.onchange = function () {
 };
 
 document.getElementById("demo").onclick = function () {
-  fetch("/demo")
+  fetch("/demo?league=" + leagueSelect.value)
     .then(function (r) { return r.json(); })
     .then(function (bet) {
       show({ updated: null, bets: [bet] });

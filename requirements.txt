@@ -1,3 +1,4 @@
 requests
 python-dotenv
 nba_api
+nflreadpy
