@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Prop Finder</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #111; color: #eee; margin: 24px; }
+  h1 { margin-top: 0; }
+  h2 { margin-top: 40px; }
+  select, button, input.num { font-size: 16px; padding: 8px 12px; margin-right: 8px; }
+  input.num { width: 90px; background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; }
+  label.chk { font-size: 15px; margin-right: 8px; }
+  button { background: #2a7de1; color: white; border: 0; border-radius: 4px; cursor: pointer; }
+  button:disabled { background: #555; cursor: wait; }
+  button.mini { font-size: 13px; padding: 5px 10px; margin: 0 2px 0 0; background: #333; }
+  button.demo { background: #444; }
+  #status { color: #aaa; margin-left: 8px; }
+  .meter { color: #8fc1ff; font-size: 14px; margin: 10px 0 0 0; }
+  .note { color: #e0b050; margin: 12px 0; font-size: 14px; }
+  .help { background: #1a1a1a; border-radius: 6px; padding: 10px 14px; font-size: 14px; color: #ccc; margin: 12px 0; }
+  table { border-collapse: collapse; width: 100%; margin-top: 12px; }
+  th { background: #222; text-align: left; padding: 8px; cursor: pointer; position: sticky; top: 0; }
+  td { padding: 10px 8px; border-bottom: 1px solid #2a2a2a; }
+  tr.lead:hover td { background: #1b1b1b; }
+  td.ev { color: #4ade80; font-weight: bold; font-size: 17px; }
+  td.bet { font-weight: bold; }
+  td.stake { color: #7cc4ff; font-weight: bold; font-size: 17px; }
+  .small { color: #999; font-size: 13px; }
+  .panel { background: #181818; padding: 14px 18px; }
+  .panel table { width: auto; margin: 8px 0; }
+  .panel td, .panel th { padding: 5px 14px; font-size: 14px; cursor: default; position: static; }
+  .over { color: #4ade80; font-weight: bold; }
+  .under { color: #f87171; font-weight: bold; }
+  .section { margin-top: 14px; font-weight: bold; }
+  .muted { color: #999; font-size: 14px; margin: 6px 0; }
+  #bets th { cursor: default; position: static; }
+  #summary div { margin: 4px 0; font-size: 15px; }
+</style>
+</head>
+<body>
+<h1>Player Prop Finder</h1>
+<div>
+  <select id="league">
+    <option value="nba">NBA</option>
+    <option value="nfl">NFL</option>
+  </select>
+  <button id="refresh">Refresh odds</button>
+  <button id="demo" class="demo">Demo row</button>
+  Bankroll $ <input id="bankroll" class="num" type="number" value="500" min="0">
+  <label class="chk"><input type="checkbox" id="paper" checked> Log as paper bets</label>
+  <span id="status"></span>
+</div>
+<div class="meter" id="meter"></div>
+<div class="note">
+  These are leads to check, not sure things. Before betting, confirm the player
+  is active, and confirm the line and price at the sportsbook itself.
+  Click any column heading to sort.
+</div>
+<div class="help">
+  <b>How to read this:</b> "Expected profit" is what you would make on average
+  if you placed this same bet many times with $100 each time. Any single bet
+  can still lose. "Real chance" is how often the bet should win based on the
+  other books. "Suggested bet" is a quarter of the Kelly amount, capped at 2% of
+  your bankroll, because these chances are estimates and not exact.
+  The Stats button shows the player's last 5 games and his games this season
+  against the opponent (NBA only). These are small samples, so use them as
+  context, not a prediction. Log bet saves a lead to the My bets section below.
+</div>
+<table>
+  <thead><tr id="head"></tr></thead>
+  <tbody></tbody>
+</table>
+
+<h2>My bets</h2>
+<div>
+  Show:
+  <select id="betfilter">
+    <option value="all">All bets</option>
+    <option value="paper">Paper bets only</option>
+    <option value="real">Real bets only</option>
+  </select>
+</div>
+<div id="summary" class="help"></div>
+<table id="bets">
+  <thead>
+    <tr>
+      <th>Logged</th><th>Type</th><th>Bet</th><th>Bet at</th><th>Pays</th>
+      <th>Stake</th><th>Game starts</th><th>Status</th><th>Profit</th><th></th>
+    </tr>
+  </thead>
+  <tbody id="betsbody"></tbody>
+</table>
+
+<script>
+const KELLY_FRACTION = 0.25;
+const MAX_STAKE_PCT = 0.02;
+
+function american(d) {
+  if (d >= 2) return "+" + Math.round((d - 1) * 100);
+  return "-" + Math.round(100 / (d - 1));
+}
+
+function money(x) {
+  return (x < 0 ? "-$" : "+$") + Math.abs(x).toFixed(2);
+}
+
+function cell(text, cls) {
+  const td = document.createElement("td");
+  td.textContent = text;
+  if (cls) td.className = cls;
+  return td;
+}
+
+function miniButton(label, onclick) {
+  const b = document.createElement("button");
+  b.className = "mini";
+  b.textContent = label;
+  b.onclick = onclick;
+  return b;
+}
+
+function post(path, data) {
+  return fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data)
+  }).then(function (r) { return r.json(); });
+}
+
+// [sort key, heading, function that builds the cell text, cell css class]
+const cols = [
+  ["ev", "Expected profit per $100", function (r) { return "+$" + (r.ev * 100).toFixed(2); }, "ev"],
+  ["stake", "Suggested bet", function (r) { return "$" + r.stake.toFixed(2); }, "stake"],
+  ["player", "Bet", function (r) { return r.player + " " + r.side + " " + r.line + " " + r.market; }, "bet"],
+  ["book", "Bet at", function (r) { return r.book; }, ""],
+  ["odds", "Pays", function (r) { return american(r.odds) + "  ($10 wins $" + ((r.odds - 1) * 10).toFixed(2) + ")"; }, ""],
+  ["chance", "Real chance of winning", function (r) { return (r.chance * 100).toFixed(1) + "%  (price needs " + (100 / r.odds).toFixed(1) + "%)"; }, ""],
+  ["books_used", "Books agreeing", function (r) { return r.books_used; }, ""],
+  ["game", "Game", function (r) { return r.game; }, "small"]
+];
+let rows = [];
+let sortKey = "ev";
+let sortDir = -1;
+let openKey = null;
+let panelHtml = null;
+let refreshCost = 15;
+
+const status = document.getElementById("status");
+const leagueSelect = document.getElementById("league");
+const button = document.getElementById("refresh");
+const paperBox = document.getElementById("paper");
+const bankrollInput = document.getElementById("bankroll");
+const meter = document.getElementById("meter");
+const betFilter = document.getElementById("betfilter");
+
+const head = document.getElementById("head");
+cols.forEach(function (c) {
+  const th = document.createElement("th");
+  th.textContent = c[1];
+  th.onclick = function () {
+    if (sortKey === c[0]) { sortDir = -sortDir; } else { sortKey = c[0]; sortDir = -1; }
+    render();
+  };
+  head.appendChild(th);
+});
+const actionsTh = document.createElement("th");
+actionsTh.textContent = "Actions";
+actionsTh.style.cursor = "default";
+head.appendChild(actionsTh);
+
+try {
+  const saved = localStorage.getItem("bankroll");
+  if (saved) bankrollInput.value = saved;
+} catch (e) {}
+
+function computeStakes() {
+  const bankroll = Number(bankrollInput.value) || 0;
+  rows.forEach(function (r) {
+    r.chance = 1 / r.fair_odds;
+    const full = (r.chance * r.odds - 1) / (r.odds - 1);
+    const frac = Math.min(full * KELLY_FRACTION, MAX_STAKE_PCT);
+    r.stake = Math.max(frac, 0) * bankroll;
+  });
+}
+
+bankrollInput.oninput = function () {
+  try { localStorage.setItem("bankroll", bankrollInput.value); } catch (e) {}
+  computeStakes();
+  render();
+};
+
+function rowKey(r) {
+  return [r.event_id, r.player, r.market, r.side, r.line, r.book].join("|");
+}
+
+function didHit(value, line, side) {
+  return (side === "Over") ? value > line : value < line;
+}
+
+function gamesTable(games, line, side) {
+  const t = document.createElement("table");
+  const hr = document.createElement("tr");
+  ["Date", "Game", "Result", "Minutes"].forEach(function (h) {
+    const th = document.createElement("th");
+    th.textContent = h;
+    hr.appendChild(th);
+  });
+  t.appendChild(hr);
+  games.forEach(function (g) {
+    const tr = document.createElement("tr");
+    const hit = didHit(g.value, line, side);
+    tr.appendChild(cell(g.date));
+    tr.appendChild(cell(g.matchup));
+    tr.appendChild(cell(g.value + (hit ? "  (cleared)" : "  (missed)"), hit ? "over" : "under"));
+    tr.appendChild(cell(g.minutes));
+    t.appendChild(tr);
+  });
+  return t;
+}
+
+function buildPanel(s, r) {
+  const div = document.createElement("div");
+  if (s.error) { div.textContent = s.error; return div; }
+
+  const title = document.createElement("div");
+  title.className = "section";
+  title.textContent = s.player + " last " + s.games.length + " games, " + s.stat +
+    " (line " + s.line + ")";
+  div.appendChild(title);
+  div.appendChild(gamesTable(s.games, s.line, r.side));
+
+  const hits = s.games.filter(function (g) { return didHit(g.value, s.line, r.side); }).length;
+  const sum = document.createElement("div");
+  sum.textContent = "Average " + s.average + " | " + r.side + " " + s.line + " hit in " +
+    hits + " of " + s.games.length + " | average minutes " + s.avg_minutes;
+  div.appendChild(sum);
+
+  const m = s.matchup;
+  if (m) {
+    const mt = document.createElement("div");
+    mt.className = "section";mt.textContent = m.opponent ? ("Against " + m.opponent + " (this season and last)") : "Matchup history";
+    
+    div.appendChild(mt);
+
+    if (m.games && m.games.length > 0) {
+      div.appendChild(gamesTable(m.games, s.line, r.side));
+      const mh = m.games.filter(function (g) { return didHit(g.value, s.line, r.side); }).length;
+      const ms = document.createElement("div");
+      ms.textContent = "Average " + m.average + " | " + r.side + " " + s.line + " hit in " +
+        mh + " of " + m.games.length + " (only " + m.games.length +
+        (m.games.length === 1 ? " game" : " games") + ", so very small sample)";
+      div.appendChild(ms);
+    }
+    if (m.note) {
+      const mn = document.createElement("div");
+      mn.className = "muted";
+      mn.textContent = m.note;
+      div.appendChild(mn);
+    }
+  }
+  return div;
+}
+
+function toggleStats(r) {
+  const k = rowKey(r);
+  if (openKey === k) { openKey = null; panelHtml = null; render(); return; }
+  openKey = k;
+  panelHtml = document.createElement("div");
+  panelHtml.textContent = "Loading from NBA.com... (up to 20 seconds)";
+  render();
+  const q = "league=" + leagueSelect.value + "&player=" + encodeURIComponent(r.player) +
+    "&market=" + encodeURIComponent(r.market) + "&line=" + encodeURIComponent(r.line) +
+    "&game=" + encodeURIComponent(r.game);
+  fetch("/stats?" + q)
+    .then(function (resp) { return resp.json(); })
+    .then(function (s) { if (openKey === k) { panelHtml = buildPanel(s, r); render(); } })
+    .catch(function (e) {
+      if (openKey === k) { panelHtml = document.createElement("div"); panelHtml.textContent = "Error: " + e.message; render(); }
+    });
+}
+
+function logBet(r) {
+  const answer = prompt("Stake in dollars for this bet:", r.stake.toFixed(2));
+  if (answer === null) return;
+  const stake = parseFloat(answer);
+  if (!(stake > 0)) { alert("Enter a stake above 0."); return; }
+  post("/bets/add", {
+    stake: stake,
+    paper: paperBox.checked,
+    league: leagueSelect.value,
+    game: r.game,
+    event_id: r.event_id,
+    commence: r.commence,
+    player: r.player,
+    market: r.market,
+    side: r.side,
+    line: r.line,
+    book: r.book,
+    odds: r.odds,
+    fair_odds: r.fair_odds,
+    ev: r.ev
+  }).then(function (res) {
+    if (res.ok) {
+      status.textContent = "Logged. See My bets below.";
+      loadBets();
+    } else {
+      status.textContent = res.error;
+    }
+  });
+}
+
+function render() {
+  rows.sort(function (a, b) {
+    if (a[sortKey] > b[sortKey]) return sortDir;
+    if (a[sortKey] < b[sortKey]) return -sortDir;
+    return 0;
+  });
+  const body = document.querySelector("tbody");
+  body.innerHTML = "";
+  rows.forEach(function (r) {
+    const tr = document.createElement("tr");
+    tr.className = "lead";
+    cols.forEach(function (c) { tr.appendChild(cell(c[2](r), c[3])); });
+    const td = document.createElement("td");
+    td.appendChild(miniButton(openKey === rowKey(r) ? "Hide" : "Stats", function () { toggleStats(r); }));
+    td.appendChild(miniButton("Log bet", function () { logBet(r); }));
+    tr.appendChild(td);
+    body.appendChild(tr);
+
+    if (openKey === rowKey(r) && panelHtml) {
+      const pr = document.createElement("tr");
+      const pd = document.createElement("td");
+      pd.colSpan = cols.length + 1;
+      pd.className = "panel";
+      pd.appendChild(panelHtml);
+      pr.appendChild(pd);
+      body.appendChild(pr);
+    }
+  });
+}
+
+// ---------- My bets ----------
+
+let myBets = [];
+
+function profitOf(b) {
+  if (b.status === "won") return b.stake * (b.odds - 1);
+  if (b.status === "lost") return -b.stake;
+  return 0;
+}
+
+function startText(b) {
+  const d = new Date(b.commence);
+  return isNaN(d) ? "" : d.toLocaleString();
+}
+
+function statusText(b) {
+  if (b.status === "pending") {
+    const d = new Date(b.commence);
+    return (!isNaN(d) && d < new Date()) ? "Pending (game started)" : "Pending";
+  }
+  return b.status.charAt(0).toUpperCase() + b.status.slice(1);
+}
+
+function setStatus(b, s) {
+  post("/bets/settle", { id: b.id, status: s }).then(loadBets);
+}
+
+function deleteBet(b) {
+  if (!confirm("Delete this logged bet?")) return;
+  post("/bets/delete", { id: b.id }).then(loadBets);
+}
+
+function renderBets() {
+  const filter = betFilter.value;
+  const list = myBets.filter(function (b) {
+    return filter === "all" || (filter === "paper") === b.paper;
+  });
+
+  const settled = list.filter(function (b) { return b.status === "won" || b.status === "lost"; });
+  const pushes = list.filter(function (b) { return b.status === "push"; }).length;
+  const pending = list.filter(function (b) { return b.status === "pending"; }).length;
+  const wins = settled.filter(function (b) { return b.status === "won"; }).length;
+  let profit = 0, risked = 0, expected = 0, expChance = 0;
+  settled.forEach(function (b) {
+    profit += profitOf(b);
+    risked += b.stake;
+    expected += b.stake * b.ev;
+    expChance += 1 / b.fair_odds;
+  });
+
+  const sum = document.getElementById("summary");
+  sum.innerHTML = "";
+  function line(t) {
+    const d = document.createElement("div");
+    d.textContent = t;
+    sum.appendChild(d);
+  }
+  if (list.length === 0) {
+    line("Nothing logged yet. Click Log bet on a lead to save it here.");
+  } else {
+    line("Bets logged: " + list.length + " (waiting on results: " + pending +
+      ", settled: " + (settled.length + pushes) + ")");
+    if (settled.length > 0) {
+      line("Record: " + wins + "-" + (settled.length - wins) +
+        (pushes ? " (+" + pushes + " push)" : "") +
+        "  |  Profit: " + money(profit) +
+        "  |  Return on money risked: " + (profit / risked * 100).toFixed(1) + "%");
+      line("Win rate: " + (wins / settled.length * 100).toFixed(1) +
+        "% (the tool expected " + (expChance / settled.length * 100).toFixed(1) +
+        "%)  |  Tool's expected profit on these bets: " + money(expected));
+    } else {
+      line("No settled bets yet. When a game ends, mark the bet Won or Lost.");
+    }
+    if (settled.length < 100) {
+      line("Small samples swing wildly. Judge the tool over 100 or more settled bets, not a handful.");
+    }
+  }
+
+  const bb = document.getElementById("betsbody");
+  bb.innerHTML = "";
+  list.slice().reverse().forEach(function (b) {
+    const tr = document.createElement("tr");
+    tr.appendChild(cell(b.logged_at));
+    tr.appendChild(cell(b.paper ? "Paper" : "Real"));
+    tr.appendChild(cell(b.player + " " + b.side + " " + b.line + " " + b.market, "bet"));
+    tr.appendChild(cell(b.book));
+    tr.appendChild(cell(american(b.odds)));
+    tr.appendChild(cell("$" + b.stake.toFixed(2)));
+    tr.appendChild(cell(startText(b), "small"));
+    tr.appendChild(cell(statusText(b), b.status === "won" ? "over" : (b.status === "lost" ? "under" : "")));
+    tr.appendChild(cell((b.status === "won" || b.status === "lost") ? money(profitOf(b)) : "-"));
+
+    const td = document.createElement("td");
+    if (b.status === "pending") {
+      td.appendChild(miniButton("Won", function () { setStatus(b, "won"); }));
+      td.appendChild(miniButton("Lost", function () { setStatus(b, "lost"); }));
+      td.appendChild(miniButton("Push", function () { setStatus(b, "push"); }));
+    } else {
+      td.appendChild(miniButton("Undo", function () { setStatus(b, "pending"); }));
+    }
+    td.appendChild(miniButton("X", function () { deleteBet(b); }));
+    tr.appendChild(td);
+    bb.appendChild(tr);
+  });
+}
+
+betFilter.onchange = renderBets;
+
+function loadBets() {
+  fetch("/bets")
+    .then(function (r) { return r.json(); })
+    .then(function (b) { myBets = b; renderBets(); });
+}
+
+// ---------- credits, refresh, loading ----------
+
+function loadMeter() {
+  fetch("/credits?league=" + leagueSelect.value)
+    .then(function (r) { return r.json(); })
+    .then(function (c) {
+      refreshCost = c.cost;
+      const left = (c.remaining === null)
+        ? "unknown until your next refresh"
+        : c.remaining;
+      meter.textContent = "Odds credits left: " + left +
+        (c.checked ? " (as of " + c.checked + ")" : "") +
+        "   |   One refresh costs up to " + c.cost + " credits";
+    });
+}
+
+function show(data) {
+  rows = data.bets;
+  openKey = null;
+  panelHtml = null;
+  computeStakes();
+  if (data.updated) {
+    status.textContent = "Last updated " + data.updated + " (" + rows.length + " results)";
+  } else {
+    status.textContent = "No saved results yet. Click Refresh odds.";
+  }
+  render();
+}
+
+function loadSaved() {
+  fetch("/data?league=" + leagueSelect.value)
+    .then(function (r) { return r.json(); })
+    .then(show);
+}
+
+leagueSelect.onchange = function () {
+  loadSaved();
+  loadMeter();
+};
+
+document.getElementById("demo").onclick = function () {
+  fetch("/demo")
+    .then(function (r) { return r.json(); })
+    .then(function (bet) {
+      show({ updated: null, bets: [bet] });
+      status.textContent = "Demo row (not a real lead, no credits used)";
+    });
+};
+
+button.onclick = function () {
+  if (!confirm("This refresh costs up to " + refreshCost + " credits. Continue?")) return;
+  button.disabled = true;
+  status.textContent = "Working... this takes about 10 to 30 seconds.";
+  fetch("/refresh", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ league: leagueSelect.value })
+  })
+    .then(function (r) {
+      if (!r.ok) { return r.text().then(function (t) { throw new Error(t); }); }
+      return r.json();
+    })
+    .then(show)
+    .catch(function (e) { status.textContent = "Error: " + e.message; })
+    .finally(function () {
+      button.disabled = false;
+      loadMeter();
+    });
+};
+
+loadSaved();
+loadMeter();
+loadBets();
+</script>
+</body>
+</html>

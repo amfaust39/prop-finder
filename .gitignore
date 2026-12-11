@@ -1,0 +1,12 @@
+.env
+venv/
+__pycache__/
+history.csv
+history_old.csv
+closing.csv
+latest_*.json
+credits_today.json
+alerted.json
+my_bets.json
+credits.json
+stats_cache.json
