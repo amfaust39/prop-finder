@@ -85,3 +85,8 @@ check, how many books must agree, and the minimum and maximum edge.
 
 You use your own API key. Do not redistribute odds data pulled from The Odds
 API. Follow their terms of service.
+
+git add .
+git commit -m "Update README"
+git push
+
