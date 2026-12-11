@@ -63,9 +63,9 @@
   other books. "Suggested bet" is a quarter of the Kelly amount, capped at 2% of
   your bankroll, because these chances are estimates and not exact.
   The Stats button shows the player's last 5 games and his games against the
-  opponent this season and last (NBA and NFL). These are small samples, so use
-  them as context, not a prediction. Log bet saves a lead to the My bets
-  section below.
+  opponent this season and last (NBA and NFL), plus how the opposing defense
+  ranks against his position (NFL). These are small samples, so use them as
+  context, not a prediction. Log bet saves a lead to the My bets section below.
 </div>
 <table>
   <thead><tr id="head"></tr></thead>
@@ -105,11 +105,24 @@ function money(x) {
   return (x < 0 ? "-$" : "+$") + Math.abs(x).toFixed(2);
 }
 
+function ordinal(n) {
+  const s = ["th", "st", "nd", "rd"], v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
 function cell(text, cls) {
   const td = document.createElement("td");
   td.textContent = text;
   if (cls) td.className = cls;
   return td;
+}
+
+function textLine(parent, text, cls) {
+  const d = document.createElement("div");
+  if (cls) d.className = cls;
+  d.textContent = text;
+  parent.appendChild(d);
+  return d;
 }
 
 function miniButton(label, onclick) {
@@ -220,46 +233,54 @@ function gamesTable(games, line, side) {
   return t;
 }
 
+function addDefense(div, s) {
+  if (!s.defense) return;
+  const d = s.defense;
+  textLine(div, d.team
+    ? (d.team + " defense against " + d.position + "s, " + d.stat + " (" + d.season + " season)")
+    : "Defense against position", "section");
+
+  if (d.rank) {
+    const kind = d.rank <= 8 ? "generous defense (allows a lot)"
+      : (d.rank > d.of - 8 ? "stingy defense (allows little)" : "middle of the pack");
+    textLine(div, "Ranked " + ordinal(d.rank) + " of " + d.of +
+      " (1st = allows the most): " + kind);
+    textLine(div, "Allows " + d.avg_allowed + " per game (league average " +
+      d.league_avg + ") | last 5 games: " + d.last5_avg + " | games played: " + d.games);
+    textLine(div, "Context only. Rankings depend on schedule, injuries, and game flow, " +
+      "and a middle-ranked defense is not telling you much.", "muted");
+  } else if (d.note) {
+    textLine(div, d.note, "muted");
+  }
+}
+
 function buildPanel(s, r) {
   const div = document.createElement("div");
   if (s.error) { div.textContent = s.error; return div; }
 
-  const title = document.createElement("div");
-  title.className = "section";
-  title.textContent = s.player + " last " + s.games.length + " games, " + s.stat +
-    " (line " + s.line + ")";
-  div.appendChild(title);
+  textLine(div, s.player + " last " + s.games.length + " games, " + s.stat +
+    " (line " + s.line + ")", "section");
   div.appendChild(gamesTable(s.games, s.line, r.side));
 
   const hits = s.games.filter(function (g) { return didHit(g.value, s.line, r.side); }).length;
-  const sum = document.createElement("div");
-  sum.textContent = "Average " + s.average + " | " + r.side + " " + s.line + " hit in " +
-    hits + " of " + s.games.length + (s.avg_minutes != null ? " | average minutes " + s.avg_minutes : "");
-  div.appendChild(sum);
+  textLine(div, "Average " + s.average + " | " + r.side + " " + s.line + " hit in " +
+    hits + " of " + s.games.length +
+    (s.avg_minutes != null ? " | average minutes " + s.avg_minutes : ""));
 
   const m = s.matchup;
   if (m) {
-    const mt = document.createElement("div");
-    mt.className = "section";
-    mt.textContent = m.opponent ? ("Against " + m.opponent + " (this season and last)") : "Matchup history";
-    div.appendChild(mt);
-
+    textLine(div, m.opponent ? ("Against " + m.opponent + " (this season and last)") : "Matchup history", "section");
     if (m.games && m.games.length > 0) {
       div.appendChild(gamesTable(m.games, s.line, r.side));
       const mh = m.games.filter(function (g) { return didHit(g.value, s.line, r.side); }).length;
-      const ms = document.createElement("div");
-      ms.textContent = "Average " + m.average + " | " + r.side + " " + s.line + " hit in " +
+      textLine(div, "Average " + m.average + " | " + r.side + " " + s.line + " hit in " +
         mh + " of " + m.games.length + " (only " + m.games.length +
-        (m.games.length === 1 ? " game" : " games") + ", so very small sample)";
-      div.appendChild(ms);
+        (m.games.length === 1 ? " game" : " games") + ", so very small sample)");
     }
-    if (m.note) {
-      const mn = document.createElement("div");
-      mn.className = "muted";
-      mn.textContent = m.note;
-      div.appendChild(mn);
-    }
+    if (m.note) textLine(div, m.note, "muted");
   }
+
+  addDefense(div, s);
   return div;
 }
 
@@ -393,29 +414,24 @@ function renderBets() {
 
   const sum = document.getElementById("summary");
   sum.innerHTML = "";
-  function line(t) {
-    const d = document.createElement("div");
-    d.textContent = t;
-    sum.appendChild(d);
-  }
   if (list.length === 0) {
-    line("Nothing logged yet. Click Log bet on a lead to save it here.");
+    textLine(sum, "Nothing logged yet. Click Log bet on a lead to save it here.");
   } else {
-    line("Bets logged: " + list.length + " (waiting on results: " + pending +
+    textLine(sum, "Bets logged: " + list.length + " (waiting on results: " + pending +
       ", settled: " + (settled.length + pushes) + ")");
     if (settled.length > 0) {
-      line("Record: " + wins + "-" + (settled.length - wins) +
+      textLine(sum, "Record: " + wins + "-" + (settled.length - wins) +
         (pushes ? " (+" + pushes + " push)" : "") +
         "  |  Profit: " + money(profit) +
         "  |  Return on money risked: " + (profit / risked * 100).toFixed(1) + "%");
-      line("Win rate: " + (wins / settled.length * 100).toFixed(1) +
+      textLine(sum, "Win rate: " + (wins / settled.length * 100).toFixed(1) +
         "% (the tool expected " + (expChance / settled.length * 100).toFixed(1) +
         "%)  |  Tool's expected profit on these bets: " + money(expected));
     } else {
-      line("No settled bets yet. When a game ends, mark the bet Won or Lost.");
+      textLine(sum, "No settled bets yet. When a game ends, mark the bet Won or Lost.");
     }
     if (settled.length < 100) {
-      line("Small samples swing wildly. Judge the tool over 100 or more settled bets, not a handful.");
+      textLine(sum, "Small samples swing wildly. Judge the tool over 100 or more settled bets, not a handful.");
     }
   }
 

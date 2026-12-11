@@ -1,6 +1,7 @@
 import json
 import sys
 import time
+from collections import defaultdict
 from datetime import datetime
 
 CACHE_HOURS = 6
@@ -13,6 +14,17 @@ STAT_COLUMNS = {
     "receptions": "receptions",
     "pass_tds": "passing_tds",
 }
+
+STAT_LABELS = {
+    "passing_yards": "passing yards",
+    "rushing_yards": "rushing yards",
+    "receiving_yards": "receiving yards",
+    "receptions": "receptions",
+    "passing_tds": "passing touchdowns",
+}
+
+# Listed positions -> the groups we rank defenses against
+POSITION_GROUPS = {"QB": "QB", "RB": "RB", "FB": "RB", "HB": "RB", "WR": "WR", "TE": "TE"}
 
 # Full team name -> abbreviations nflverse may use
 TEAM_ABBRS = {
@@ -35,8 +47,8 @@ TEAM_ABBRS = {
 }
 
 KEEP = [
-    "player_id", "player_name", "player_display_name", "team", "recent_team",
-    "opponent_team", "season", "week", "season_type",
+    "player_id", "player_name", "player_display_name", "position", "team",
+    "recent_team", "opponent_team", "season", "week", "season_type",
 ] + sorted(set(STAT_COLUMNS.values()))
 
 _cache = {}
@@ -108,23 +120,29 @@ def find_games(name, col):
     return pool, prev is None
 
 
-def matchup_history(pool, game_text, col, prev_missing):
+def find_opponent(pool, game_text):
+    """Work out the opponent's abbreviations. Returns (set, None) or (None, note)."""
     if not game_text or " @ " not in game_text:
-        return {"note": "No matchup information for this lead."}
+        return None, "No matchup information for this lead."
     away_name, home_name = game_text.split(" @ ", 1)
     away = set(TEAM_ABBRS.get(away_name.strip().lower(), []))
     home = set(TEAM_ABBRS.get(home_name.strip().lower(), []))
     if not away or not home:
-        return {"note": "Could not match the team names to NFL teams."}
+        return None, "Could not match the team names to NFL teams."
 
     player_team = team_of(pool[0])
     if player_team in away:
-        opp = home
-    elif player_team in home:
-        opp = away
-    else:
-        return {"note": f"His latest team ({player_team}) is not in this game, "
-                        "so the opponent can't be worked out (a recent trade?)."}
+        return home, None
+    if player_team in home:
+        return away, None
+    return None, (f"His latest team ({player_team}) is not in this game, "
+                  "so the opponent can't be worked out (a recent trade?).")
+
+
+def matchup_history(pool, game_text, col, prev_missing):
+    opp, why = find_opponent(pool, game_text)
+    if opp is None:
+        return {"note": why}
 
     opp_name = sorted(opp)[0]
     note = "Last season's games could not be loaded." if prev_missing else None
@@ -138,6 +156,57 @@ def matchup_history(pool, game_text, col, prev_missing):
         "games": [game_row(r, col) for r in opp_games],
         "average": round(sum(values) / len(values), 1),
         "note": note,
+    }
+
+
+def defense_vs_position(pool, game_text, col):
+    """Rank the opponent's defense by what it allows to players at this position."""
+    opp, why = find_opponent(pool, game_text)
+    if opp is None:
+        return {"note": why}
+
+    position = POSITION_GROUPS.get(pool[0].get("position"))
+    if position is None:
+        return {"note": f"Defense rankings aren't available for position "
+                        f"'{pool[0].get('position')}'."}
+
+    season = current_season()
+    rows = [r for r in load_season(season) if r.get("season_type") in (None, "REG")]
+
+    weeks_by_team = defaultdict(set)                 # every week each defense played
+    totals = defaultdict(lambda: defaultdict(float))  # defense -> week -> yards allowed
+    for r in rows:
+        team = r.get("opponent_team")
+        if not team or r.get("week") is None:
+            continue
+        weeks_by_team[team].add(r["week"])
+        if POSITION_GROUPS.get(r.get("position")) == position and r.get(col) is not None:
+            totals[team][r["week"]] += r[col]
+
+    averages = {
+        t: sum(totals[t].values()) / len(weeks)
+        for t, weeks in weeks_by_team.items() if weeks
+    }
+    mine = [t for t in opp if t in averages]
+    if not mine:
+        return {"note": "No defensive data found for that team yet this season."}
+    team = mine[0]
+
+    ranked = sorted(averages, key=lambda t: averages[t], reverse=True)   # 1 = allows the most
+    last_weeks = sorted(weeks_by_team[team], reverse=True)[:5]
+    last5 = sum(totals[team].get(w, 0) for w in last_weeks) / len(last_weeks)
+
+    return {
+        "team": team,
+        "position": position,
+        "stat": STAT_LABELS.get(col, col),
+        "season": season,
+        "rank": ranked.index(team) + 1,
+        "of": len(ranked),
+        "avg_allowed": round(averages[team], 1),
+        "league_avg": round(sum(averages.values()) / len(averages), 1),
+        "last5_avg": round(last5, 1),
+        "games": len(weeks_by_team[team]),
     }
 
 
@@ -163,6 +232,11 @@ def last_five(name, market, line, game_text=None):
         return {"error": f"No games found for '{name}'. The name may not match, "
                          "or the player has no recorded stats."}
 
+    try:
+        defense = defense_vs_position(pool, game_text, col)
+    except Exception as e:
+        defense = {"note": f"Defense rankings could not be calculated: {e}"}
+
     recent = pool[:5]
     values = [r[col] for r in recent]
     return {
@@ -174,6 +248,7 @@ def last_five(name, market, line, game_text=None):
         "over_count": sum(1 for v in values if v > line),
         "avg_minutes": None,
         "matchup": matchup_history(pool, game_text, col, prev_missing),
+        "defense": defense,
     }
 
 
