@@ -4,11 +4,26 @@ title Prop Finder
 
 python --version >nul 2>nul
 if not errorlevel 1 goto haspython
-echo Python is not installed yet.
+
+echo Python is not installed on this computer yet.
+echo Python is a free program this tool needs to run.
 echo.
+choice /c YN /m "Install it automatically now"
+if errorlevel 2 goto manualpython
+winget --version >nul 2>nul
+if errorlevel 1 goto manualpython
+winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+echo.
+echo When the install finishes, CLOSE this window and double-click start.bat again.
+pause
+exit /b 0
+
+:manualpython
+echo.
+echo To install Python yourself:
 echo 1. Go to https://www.python.org/downloads/ and install it.
 echo 2. On the first screen, check the box "Add python.exe to PATH".
-echo 3. Then double-click this file again.
+echo 3. Then double-click start.bat again.
 echo.
 pause
 exit /b 1

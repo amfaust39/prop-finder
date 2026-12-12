@@ -1,0 +1,41 @@
+PLAYER PROP FINDER - START HERE
+
+This is a research tool that compares FanDuel player prop lines against other
+sportsbooks. It is not betting advice, and any bet can lose. Only bet where it
+is legal and only with money you can afford to lose.
+
+SETUP (about 10 minutes, one time only)
+
+1. You should have a folder called "prop-finder-main". If you downloaded a ZIP
+   file and haven't opened it as a folder yet: right-click the ZIP file and
+   choose "Extract All", then click "Extract". The tool will NOT work if you
+   double-click files while they're still inside the ZIP.
+
+2. Open the folder and double-click the file called "start.bat".
+   If Windows says "Windows protected your PC", click "More info", then
+   "Run anyway". This is a plain text file you can open in Notepad to read.
+
+3. A black window opens. If it says Python is missing, press Y and Enter and
+   let it install, then close the window and double-click start.bat again.
+
+4. The black window asks for a key. Get a free one:
+   - Go to https://the-odds-api.com and click the button to get a free API key.
+   - Enter your email. They email you a long string of letters and numbers.
+   - Copy it, go back to the black window, right-click once to paste, and press Enter.
+
+5. Wait while it installs (a minute or two). Your web browser opens to the tool.
+
+NEXT TIME
+
+Just double-click start.bat again. To stop it, click the red "Stop app" button
+on the page, or close the black window.
+
+TRY IT FIRST
+
+Click "Demo rows" to see fake examples, which costs nothing. "Refresh odds" uses
+your free monthly credits, so use it on game days.
+
+WHAT THE KEY IS
+
+Your free key allows about 500 pulls of data per month. Keep it private and
+don't share it.
