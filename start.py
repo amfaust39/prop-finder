@@ -1,0 +1,42 @@
+import os
+import subprocess
+import sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+os.chdir(here)
+
+
+def pause():
+    input("\nPress Enter to close this window...")
+
+
+def main():
+    if not os.path.exists(".env"):
+        print("First-time setup.")
+        print("You need a free key from https://the-odds-api.com")
+        print("Sign up there, then copy the key from the email they send.")
+        print()
+        key = input("Paste your key here and press Enter: ").strip().strip('"').strip("'")
+        if not key:
+            print("No key entered. Run this again when you have it.")
+            pause()
+            return
+        with open(".env", "w") as f:
+            f.write(f"ODDS_API_KEY={key}\n")
+
+    if not os.path.exists(".installed"):
+        print("Installing the needed packages. This only happens once...")
+        result = subprocess.call([sys.executable, "-m", "pip", "install", "-r", "requirements.txt"])
+        if result != 0:
+            print("\nThe install failed. Check your internet connection and try again.")
+            pause()
+            return
+        with open(".installed", "w") as f:
+            f.write("done")
+
+    code = subprocess.call([sys.executable, "app.py"])
+    if code != 0:
+        pause()
+
+
+main()

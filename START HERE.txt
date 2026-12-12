@@ -6,28 +6,33 @@ is legal and only with money you can afford to lose.
 
 SETUP (about 10 minutes, one time only)
 
-1. You should have a folder called "prop-finder-main". If you downloaded a ZIP
-   file and haven't opened it as a folder yet: right-click the ZIP file and
-   choose "Extract All", then click "Extract". The tool will NOT work if you
-   double-click files while they're still inside the ZIP.
+1. Unzip the download. Right-click the ZIP file, choose "Extract All", then
+   click "Extract". The tool will NOT work if you open files while they are
+   still inside the ZIP.
 
-2. Open the folder and double-click the file called "start.bat".
-   If Windows says "Windows protected your PC", click "More info", then
-   "Run anyway". This is a plain text file you can open in Notepad to read.
+2. Install Python (a free program this tool needs):
+   - Go to https://www.python.org/downloads/ and click the big yellow
+     download button.
+   - Open the file it downloads. On the FIRST screen, check the box that says
+     "Add python.exe to PATH", then click "Install Now".
 
-3. A black window opens. If it says Python is missing, press Y and Enter and
-   let it install, then close the window and double-click start.bat again.
+3. Open the unzipped folder and double-click the file called "start.py".
+   - If a box asks "How do you want to open this file?", choose Python and
+     click OK.
+   - Do NOT use "start.bat". Newer Windows PCs block it with a message about
+     Smart App Control, and there is no way around that safely.
 
-4. The black window asks for a key. Get a free one:
+4. A black window asks for a key. Get a free one:
    - Go to https://the-odds-api.com and click the button to get a free API key.
    - Enter your email. They email you a long string of letters and numbers.
-   - Copy it, go back to the black window, right-click once to paste, and press Enter.
+   - Copy it, go back to the black window, right-click once to paste it,
+     and press Enter.
 
 5. Wait while it installs (a minute or two). Your web browser opens to the tool.
 
 NEXT TIME
 
-Just double-click start.bat again. To stop it, click the red "Stop app" button
+Just double-click start.py again. To stop it, click the red "Stop app" button
 on the page, or close the black window.
 
 TRY IT FIRST
