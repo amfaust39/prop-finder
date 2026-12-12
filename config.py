@@ -1,5 +1,9 @@
 # All the settings for the prop finder live here.
 
+# Sportsbooks you actually use. Leads show only these books.
+# Use the name exactly as it appears on the page. Leave the list empty to show every book.
+MY_BOOKS = ["FanDuel"]
+
 # Which props to search for each league.
 # Each extra prop type costs 1 more credit per game.
 LEAGUES = {

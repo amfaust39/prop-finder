@@ -1,11 +1,15 @@
 import csv
 import json
 import os
+import sys
+import threading
 import uuid
+import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
 
+import config
 import props_explore
 import props_finder
 from config import LEAGUES
@@ -32,6 +36,10 @@ MARKETS_OK = {
     "nba": ["points", "rebounds", "assists"],
     "nfl": ["pass_yds", "rush_yds", "reception_yds", "receptions", "pass_tds"],
 }
+
+
+def parse_time(s):
+    return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
 
 
 # ---------- saved leads ----------
@@ -151,13 +159,111 @@ def save_bets(bets):
         json.dump(bets, f, indent=1)
 
 
-def signature(b):
+def leg_signature(b):
     return "|".join(
         str(b.get(k)) for k in ("event_id", "player", "market", "side", "line", "book")
     )
 
 
+def signature(b):
+    if b.get("type") == "parlay":
+        return "PARLAY|" + "|".join(sorted(leg_signature(leg) for leg in b["legs"]))
+    return leg_signature(b)
+
+
+def add_parlay(data):
+    legs = data.get("legs")
+    if not isinstance(legs, list) or not 2 <= len(legs) <= 8:
+        return {"ok": False, "error": "A parlay needs 2 to 8 legs."}
+    try:
+        stake = float(data["stake"])
+    except (KeyError, TypeError, ValueError):
+        return {"ok": False, "error": "Missing or invalid stake."}
+    if stake <= 0:
+        return {"ok": False, "error": "Stake must be above 0."}
+
+    clean = []
+    for leg in legs:
+        try:
+            item = {
+                "league": leg["league"],
+                "game": leg.get("game") or "",
+                "event_id": str(leg["event_id"]),
+                "commence": leg["commence"],
+                "player": leg["player"],
+                "market": leg["market"],
+                "side": leg["side"],
+                "line": float(leg["line"]),
+                "book": leg["book"],
+                "odds": float(leg["odds"]),
+                "fair_odds": float(leg["fair_odds"]),
+                "result": None,
+                "actual": None,
+            }
+            parse_time(item["commence"])
+        except (KeyError, TypeError, ValueError):
+            return {"ok": False, "error": "One of the legs is missing information."}
+        if item["league"] not in LEAGUES or item["side"] not in ("Over", "Under"):
+            return {"ok": False, "error": "One of the legs has an invalid sport or side."}
+        if item["odds"] <= 1 or item["fair_odds"] <= 1:
+            return {"ok": False, "error": "One of the legs has invalid odds."}
+        clean.append(item)
+
+    if len({leg["league"] for leg in clean}) > 1:
+        return {"ok": False, "error": "All legs must be in the same sport."}
+    if len({leg["book"] for leg in clean}) > 1:
+        return {"ok": False, "error": "A parlay has to be at one sportsbook."}
+    events = [leg["event_id"] for leg in clean]
+    if len(set(events)) < len(events):
+        return {"ok": False, "error": "Legs from the same game aren't allowed. "
+                                      "They move together, so the math would be wrong."}
+
+    odds = 1.0
+    p = 1.0
+    for leg in clean:
+        odds *= leg["odds"]
+        p *= 1 / leg["fair_odds"]
+    ev = p * odds - 1
+    latest = max(clean, key=lambda leg: parse_time(leg["commence"]))["commence"]
+
+    bet = {
+        "id": uuid.uuid4().hex[:8],
+        "type": "parlay",
+        "logged_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "paper": bool(data.get("paper", True)),
+        "manual": False,
+        "league": clean[0]["league"],
+        "game": f"Parlay of {len(clean)} legs",
+        "event_id": "parlay-" + uuid.uuid4().hex[:8],
+        "commence": latest,
+        "player": f"Parlay ({len(clean)} legs)",
+        "market": "parlay",
+        "side": "-",
+        "line": None,
+        "book": clean[0]["book"],
+        "stake": stake,
+        "odds": odds,
+        "listed_odds": odds,
+        "fair_odds": 1 / p,
+        "ev": ev,
+        "actual": None,
+        "status": "pending",
+        "legs": clean,
+    }
+
+    bets = load_bets()
+    sig = signature(bet)
+    if any(signature(b) == sig for b in bets):
+        return {"ok": False, "error": "You already logged this exact parlay."}
+    bets.append(bet)
+    save_bets(bets)
+    return {"ok": True}
+
+
 def add_bet(data):
+    if data.get("type") == "parlay":
+        return add_parlay(data)
+
     manual = bool(data.get("manual"))
     try:
         stake = float(data["stake"])
@@ -179,7 +285,7 @@ def add_bet(data):
         if not str(data.get(k) or "").strip():
             return {"ok": False, "error": f"Missing {k}."}
     try:
-        datetime.fromisoformat(str(data["commence"]).replace("Z", "+00:00"))
+        parse_time(data["commence"])
     except ValueError:
         return {"ok": False, "error": "The game date or time isn't valid."}
 
@@ -232,6 +338,12 @@ def settle_bet(data):
             b["status"] = status
             if status == "pending":
                 b["actual"] = None
+                if b.get("type") == "parlay":
+                    for leg in b["legs"]:
+                        leg["result"] = None
+                        leg["actual"] = None
+                    if b.get("listed_odds"):
+                        b["odds"] = b["listed_odds"]
             save_bets(bets)
             return {"ok": True}
     return {"ok": False, "error": "Bet not found."}
@@ -249,8 +361,7 @@ def auto_settle():
         import settle
         bets = load_bets()
         changed, messages = settle.settle_pending(bets)
-        if changed:
-            save_bets(bets)
+        save_bets(bets)
         return {"ok": True, "changed": changed, "messages": messages}
     except Exception as e:
         return {"ok": False, "error": str(e)}
@@ -258,36 +369,44 @@ def auto_settle():
 
 # ---------- demo rows ----------
 
-DEMO_BET = {
-    "game": "Indiana Pacers @ Washington Wizards",
-    "event_id": "demo",
-    "commence": "2030-01-01T00:00:00Z",
-    "player": "Anthony Davis",
-    "market": "assists",
-    "market_key": "player_assists",
-    "side": "Over",
-    "line": 2.5,
-    "book": "Demo Book",
-    "odds": 2.34,
-    "fair_odds": 2.18,
-    "books_used": 5,
-    "ev": 0.074,
-}
+def demo_row(game, event_id, player, market, side, line, odds, fair_odds):
+    return {
+        "game": game,
+        "event_id": event_id,
+        "commence": "2030-01-01T00:00:00Z",
+        "player": player,
+        "market": market,
+        "market_key": "player_" + market,
+        "side": side,
+        "line": line,
+        "book": "Demo Book",
+        "odds": odds,
+        "fair_odds": fair_odds,
+        "books_used": 5,
+        "ev": odds / fair_odds - 1,
+        "demo": True,
+    }
 
-DEMO_NFL = {
-    "game": "Kansas City Chiefs @ Cincinnati Bengals",
-    "event_id": "demo",
-    "commence": "2030-01-01T00:00:00Z",
-    "player": "Patrick Mahomes",
-    "market": "pass_yds",
-    "market_key": "player_pass_yds",
-    "side": "Over",
-    "line": 250.5,
-    "book": "Demo Book",
-    "odds": 1.95,
-    "fair_odds": 1.85,
-    "books_used": 5,
-    "ev": 0.054,
+
+DEMOS = {
+    "nba": [
+        demo_row("Indiana Pacers @ Washington Wizards", "demo1",
+                 "Anthony Davis", "assists", "Over", 2.5, 2.34, 2.18),
+        demo_row("New York Knicks @ Charlotte Hornets", "demo2",
+                 "Jalen Brunson", "points", "Over", 27.5, 1.93, 1.85),
+        demo_row("New York Knicks @ Charlotte Hornets", "demo2",
+                 "Mikal Bridges", "assists", "Under", 2.5, 2.05, 1.96),
+        demo_row("Detroit Pistons @ Philadelphia 76ers", "demo3",
+                 "VJ Edgecombe", "rebounds", "Under", 5.5, 2.05, 1.96),
+    ],
+    "nfl": [
+        demo_row("Kansas City Chiefs @ Cincinnati Bengals", "demo1",
+                 "Patrick Mahomes", "pass_yds", "Over", 250.5, 1.95, 1.85),
+        demo_row("Chicago Bears @ Miami Dolphins", "demo2",
+                 "Caleb Williams", "pass_yds", "Under", 215.5, 1.95, 1.87),
+        demo_row("Denver Broncos @ New York Jets", "demo3",
+                 "Bo Nix", "pass_yds", "Over", 225.5, 2.0, 1.9),
+    ],
 }
 
 
@@ -320,10 +439,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(500, "page.html was not found next to app.py", "text/plain")
                 return
             self.send(200, page, "text/html; charset=utf-8")
+        elif url.path == "/settings":
+            self.send_json({"my_books": list(getattr(config, "MY_BOOKS", []))})
         elif url.path == "/data":
             self.send_json(load_saved(league))
         elif url.path == "/demo":
-            self.send_json(DEMO_NFL if league == "nfl" else DEMO_BET)
+            self.send_json({"bets": DEMOS[league]})
         elif url.path == "/credits":
             self.send_json(credits_info(league))
         elif url.path == "/bets":
@@ -372,6 +493,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(delete_bet(data))
         elif path == "/bets/autosettle":
             self.send_json(auto_settle())
+        elif path == "/shutdown":
+            self.send_json({"ok": True})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
         else:
             self.send(404, "Not found", "text/plain")
 
@@ -380,7 +504,24 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = HTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"Open this in your browser: http://localhost:{PORT}")
-    print("Press Ctrl+C in this terminal to stop.")
-    server.serve_forever()
+    url = f"http://localhost:{PORT}"
+    open_browser = "--no-browser" not in sys.argv
+    try:
+        server = HTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError:
+        print(f"Port {PORT} is busy. The Prop Finder is probably already running.")
+        print(f"Opening {url} ...")
+        if open_browser:
+            webbrowser.open(url)
+        sys.exit(0)
+
+    print(f"Prop Finder is running at {url}")
+    print("Use the Stop app button on the page, or close this window, to stop it.")
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    server.server_close()
+    print("Stopped.")

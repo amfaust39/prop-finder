@@ -16,6 +16,7 @@
   button:disabled { background: #555; cursor: wait; }
   button.mini { font-size: 13px; padding: 5px 10px; margin: 0 2px 0 0; background: #333; }
   button.demo { background: #444; }
+  button.stop { background: #7a2b2b; }
   #status { color: #aaa; margin-left: 8px; }
   .meter { color: #8fc1ff; font-size: 14px; margin: 10px 0 0 0; }
   .note { color: #e0b050; margin: 12px 0; font-size: 14px; }
@@ -39,6 +40,8 @@
   .muted { color: #999; font-size: 14px; margin: 6px 0; }
   #bets th { cursor: default; position: static; }
   #summary div { margin: 4px 0; font-size: 15px; }
+  #parlaybox div { margin: 4px 0; }
+  #parlaybox { border: 1px solid #2a7de1; }
   .form label { display: block; margin: 8px 0; font-size: 14px; }
   .form input[type=text], .form input[type=number], .form input[type=date], .form select {
     display: block; margin-top: 4px; font-size: 16px; padding: 8px; width: 300px; max-width: 100%;
@@ -55,10 +58,11 @@
     <option value="nfl">NFL</option>
   </select>
   <button id="refresh">Refresh odds</button>
-  <button id="demo" class="demo">Demo row</button>
+  <button id="demo" class="demo">Demo rows</button>
   Bankroll $ <input id="bankroll" class="num" type="number" value="500" min="0">
   <label class="chk"><input type="checkbox" id="paper" checked> Log as paper bets</label>
   <label class="chk"><input type="checkbox" id="showstarted"> Show games already started</label>
+  <button id="stop" class="stop">Stop app</button>
   <span id="status"></span>
 </div>
 <div class="meter" id="meter"></div>
@@ -72,13 +76,14 @@
   <summary>My books (choose which sportsbooks to show leads for)</summary>
   <div id="booklist" style="margin-top:10px"></div>
   <div style="margin-top:8px">
-    <button class="mini" id="hideoffshore">Hide offshore books</button>
+    <button class="mini" id="onlymine">Only my books</button>
     <button class="mini" id="showall">Show all books</button>
   </div>
   <div class="muted">
+    Your default books are set in config.py (MY_BOOKS). Hiding a book only hides
+    leads at that book. The fair price is still worked out from all books.
     Offshore books are generally not licensed by US states, so check what is
-    legal where you live. Hiding a book only hides leads at that book. The fair
-    price is still worked out from all books. Your choices are remembered.
+    legal where you live. Your choices are remembered.
   </div>
 </details>
 
@@ -89,11 +94,13 @@
   other books. "Suggested bet" is a quarter of the Kelly amount, capped at 2% of
   your bankroll, because these chances are estimates and not exact.
   The Stats button shows the player's last 5 games and his games against the
-  opponent this season and last (NBA and NFL), plus how the opposing defense
-  ranks against his position and the injury report (NFL). These are small
-  samples, so use them as context, not a prediction. Log bet saves a lead to
-  the My bets section below.
+  opponent this season and last, plus defense rankings and the injury report
+  (NFL). These are small samples, so use them as context, not a prediction.
+  Tick the Parlay box on two or more leads to build a parlay.
 </div>
+
+<div id="parlaybox" class="help" style="display:none"></div>
+
 <div id="shown" class="muted"></div>
 <table>
   <thead><tr id="head"></tr></thead>
@@ -158,7 +165,7 @@
 <script>
 const KELLY_FRACTION = 0.25;
 const MAX_STAKE_PCT = 0.02;
-const OFFSHORE_TITLES = ["Bovada", "BetOnline.ag", "LowVig.ag", "MyBookie.ag", "BetUS"];
+const PARLAY_MAX_PCT = 0.01;
 const OFFSHORE_WORDS = ["bovada", "betonline", "lowvig", "mybookie", "betus"];
 
 function american(d) {
@@ -243,6 +250,96 @@ function post(path, data) {
   }).then(function (r) { return r.json(); });
 }
 
+const status = document.getElementById("status");
+const leagueSelect = document.getElementById("league");
+const button = document.getElementById("refresh");
+const paperBox = document.getElementById("paper");
+const showStarted = document.getElementById("showstarted");
+const bankrollInput = document.getElementById("bankroll");
+const meter = document.getElementById("meter");
+const betFilter = document.getElementById("betfilter");
+const shownEl = document.getElementById("shown");
+
+// ---------- settings and my books ----------
+
+let settings = { my_books: [] };
+let allowAll = true;
+let allowed = new Set();
+
+function saveBookPrefs() {
+  try {
+    localStorage.setItem("bookPrefs", JSON.stringify({ all: allowAll, books: Array.from(allowed) }));
+  } catch (e) {}
+}
+
+function initBookPrefs() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("bookPrefs") || "null"); } catch (e) {}
+  const mine = settings.my_books || [];
+  if (saved && typeof saved.all === "boolean" && Array.isArray(saved.books)) {
+    allowAll = saved.all;
+    allowed = new Set(saved.books);
+  } else {
+    allowAll = mine.length === 0;
+    allowed = new Set(mine);
+  }
+  const btn = document.getElementById("onlymine");
+  if (mine.length) {
+    btn.textContent = "Only " + mine.join(", ");
+  } else {
+    btn.style.display = "none";
+  }
+  const mb = document.getElementById("m_book");
+  if (!mb.value && mine.length) mb.value = mine[0];
+}
+
+function bookShown(r) {
+  return r.demo || allowAll || allowed.has(r.book);
+}
+
+function renderBookList() {
+  const box = document.getElementById("booklist");
+  box.innerHTML = "";
+  const set = new Set(rows.map(function (r) { return r.book; }).filter(function (b) { return b !== "Demo Book"; }));
+  allowed.forEach(function (b) { set.add(b); });
+  const names = Array.from(set).sort();
+  if (names.length === 0) {
+    textLine(box, "Books will appear here once you have leads.", "muted");
+    return;
+  }
+  names.forEach(function (name) {
+    const label = document.createElement("label");
+    label.className = "bookchk";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = allowAll || allowed.has(name);
+    cb.onchange = function () {
+      if (allowAll) { allowAll = false; allowed = new Set(names); }
+      if (cb.checked) { allowed.add(name); } else { allowed.delete(name); }
+      saveBookPrefs();
+      render();
+    };
+    label.appendChild(cb);
+    label.appendChild(document.createTextNode(" " + name + (isOffshore(name) ? " (offshore)" : "")));
+    box.appendChild(label);
+  });
+}
+
+document.getElementById("onlymine").onclick = function () {
+  allowAll = false;
+  allowed = new Set(settings.my_books || []);
+  saveBookPrefs();
+  renderBookList();
+  render();
+};
+
+document.getElementById("showall").onclick = function () {
+  allowAll = true;
+  saveBookPrefs();
+  renderBookList();
+  render();
+};
+
 // ---------- injury reports (NFL) ----------
 
 let injuryState = { status: "na", map: {}, week: null };
@@ -318,27 +415,14 @@ let sortDir = -1;
 let openKey = null;
 let panelHtml = null;
 let refreshCost = 15;
-let hiddenBooks = new Set();
-
-try {
-  hiddenBooks = new Set(JSON.parse(localStorage.getItem("hiddenBooks") || "[]"));
-} catch (e) {}
-
-function saveHidden() {
-  try { localStorage.setItem("hiddenBooks", JSON.stringify(Array.from(hiddenBooks))); } catch (e) {}
-}
-
-const status = document.getElementById("status");
-const leagueSelect = document.getElementById("league");
-const button = document.getElementById("refresh");
-const paperBox = document.getElementById("paper");
-const showStarted = document.getElementById("showstarted");
-const bankrollInput = document.getElementById("bankroll");
-const meter = document.getElementById("meter");
-const betFilter = document.getElementById("betfilter");
-const shownEl = document.getElementById("shown");
+let parlay = [];
+let parlayMsg = "";
 
 const head = document.getElementById("head");
+const parlayTh = document.createElement("th");
+parlayTh.textContent = "Parlay";
+parlayTh.style.cursor = "default";
+head.appendChild(parlayTh);
 cols.forEach(function (c) {
   const th = document.createElement("th");
   th.textContent = c[1];
@@ -374,6 +458,7 @@ bankrollInput.oninput = function () {
   try { localStorage.setItem("bankroll", bankrollInput.value); } catch (e) {}
   computeStakes();
   render();
+  renderParlay();
 };
 
 showStarted.onchange = function () { render(); };
@@ -524,6 +609,153 @@ function logBet(r) {
   });
 }
 
+// ---------- parlay builder ----------
+
+function inParlay(r) {
+  const k = rowKey(r);
+  return parlay.some(function (x) { return rowKey(x) === k; });
+}
+
+function parlayConflict(r) {
+  if (r.startMs <= Date.now()) return "That game has already started.";
+  if (parlay.length >= 8) return "A parlay can have at most 8 legs here.";
+  if (parlay.length > 0) {
+    if (r.book !== parlay[0].book) {
+      return "A parlay has to be at one sportsbook. This lead is at " + r.book +
+        " and your first leg is at " + parlay[0].book + ".";
+    }
+    if (parlay.some(function (x) { return x.event_id === r.event_id; })) {
+      return "Legs from the same game are blocked. They move together (a team's big " +
+        "night helps several players), so the math here would overstate your chances. " +
+        "Sportsbooks also add extra fees to same-game parlays.";
+    }
+  }
+  return null;
+}
+
+function toggleParlay(r, cb) {
+  if (inParlay(r)) {
+    parlay = parlay.filter(function (x) { return rowKey(x) !== rowKey(r); });
+    parlayMsg = "";
+    renderParlay();
+    return;
+  }
+  const why = parlayConflict(r);
+  if (why) {
+    cb.checked = false;
+    parlayMsg = why;
+    renderParlay();
+    return;
+  }
+  parlay.push(r);
+  parlayMsg = "";
+  renderParlay();
+}
+
+function removeLeg(r) {
+  parlay = parlay.filter(function (x) { return rowKey(x) !== rowKey(r); });
+  parlayMsg = "";
+  render();
+  renderParlay();
+}
+
+function clearParlay() {
+  parlay = [];
+  parlayMsg = "";
+  render();
+  renderParlay();
+}
+
+function parlayMath() {
+  let odds = 1, p = 1;
+  parlay.forEach(function (r) { odds *= r.odds; p *= r.chance; });
+  const ev = p * odds - 1;
+  const full = (p * odds - 1) / (odds - 1);
+  const bankroll = Number(bankrollInput.value) || 0;
+  const stake = Math.max(Math.min(full * KELLY_FRACTION, PARLAY_MAX_PCT), 0) * bankroll;
+  return { odds: odds, p: p, ev: ev, stake: stake };
+}
+
+function renderParlay() {
+  const box = document.getElementById("parlaybox");
+  box.innerHTML = "";
+  if (parlay.length === 0 && !parlayMsg) { box.style.display = "none"; return; }
+  box.style.display = "block";
+
+  textLine(box, "Parlay builder" +
+    (parlay.length ? " (" + parlay.length + " legs at " + parlay[0].book + ")" : ""), "section");
+  if (parlayMsg) textLine(box, parlayMsg, "warn");
+
+  parlay.forEach(function (r) {
+    const line = document.createElement("div");
+    line.textContent = r.player + " " + r.side + " " + r.line + " " + r.market +
+      " @ " + american(r.odds) + "   ";
+    line.appendChild(miniButton("Remove", function () { removeLeg(r); }));
+    box.appendChild(line);
+  });
+
+  if (parlay.length < 2) {
+    textLine(box, "Tick at least 2 leads (different games, same sportsbook).", "muted");
+  } else {
+    const m = parlayMath();
+    textLine(box, "Pays " + american(m.odds) + "  ($10 wins $" + ((m.odds - 1) * 10).toFixed(2) + ")");
+    textLine(box, "Chance every leg wins: " + (m.p * 100).toFixed(1) +
+      "%  (the price needs " + (100 / m.odds).toFixed(1) + "%)");
+    textLine(box, "Expected profit per $100: " + money(m.ev * 100), m.ev > 0 ? "over" : "under");
+    textLine(box, "Suggested bet: $" + m.stake.toFixed(2) +
+      " (capped at 1% of your bankroll, because parlays lose most of the time)");
+    if (m.ev <= 0) textLine(box, "By the tool's numbers this parlay has no edge.", "warn");
+    textLine(box, "This assumes the legs are independent, which is why same-game legs are blocked. " +
+      "Each leg's estimate is noisy and the noise multiplies across legs. Many sportsbooks " +
+      "refund a leg if a player doesn't play and re-price the rest.", "muted");
+  }
+
+  const bar = document.createElement("div");
+  if (parlay.length >= 2) {
+    const log = document.createElement("button");
+    log.textContent = "Log parlay";
+    log.onclick = logParlay;
+    bar.appendChild(log);
+  }
+  if (parlay.length) bar.appendChild(miniButton("Clear", clearParlay));
+  box.appendChild(bar);
+}
+
+function logParlay() {
+  if (parlay.length < 2) return;
+  const m = parlayMath();
+  const answer = prompt("Stake in dollars for this parlay:", m.stake.toFixed(2));
+  if (answer === null) return;
+  const stake = parseFloat(answer);
+  if (!(stake > 0)) { alert("Enter a stake above 0."); return; }
+  post("/bets/add", {
+    type: "parlay",
+    stake: stake,
+    paper: paperBox.checked,
+    legs: parlay.map(function (r) {
+      return {
+        league: leagueSelect.value, game: r.game, event_id: r.event_id,
+        commence: r.commence, player: r.player, market: r.market, side: r.side,
+        line: r.line, book: r.book, odds: r.odds, fair_odds: r.fair_odds
+      };
+    })
+  }).then(function (res) {
+    if (res.ok) {
+      parlay = [];
+      parlayMsg = "";
+      render();
+      renderParlay();
+      status.textContent = "Parlay logged. See My bets below.";
+      loadBets();
+    } else {
+      parlayMsg = res.error;
+      renderParlay();
+    }
+  }).catch(function (e) { parlayMsg = "Error: " + e.message; renderParlay(); });
+}
+
+// ---------- drawing the leads table ----------
+
 function render() {
   const now = Date.now();
   rows.forEach(function (r) {
@@ -533,7 +765,7 @@ function render() {
 
   let hiddenByBook = 0, hiddenStarted = 0;
   const list = rows.filter(function (r) {
-    if (hiddenBooks.has(r.book)) { hiddenByBook++; return false; }
+    if (!bookShown(r)) { hiddenByBook++; return false; }
     if (!showStarted.checked && r.startMs <= now) { hiddenStarted++; return false; }
     return true;
   });
@@ -555,6 +787,15 @@ function render() {
   list.forEach(function (r) {
     const tr = document.createElement("tr");
     tr.className = "lead";
+
+    const ptd = document.createElement("td");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = inParlay(r);
+    cb.onchange = function () { toggleParlay(r, cb); };
+    ptd.appendChild(cb);
+    tr.appendChild(ptd);
+
     cols.forEach(function (c) {
       const cls = (typeof c[3] === "function") ? c[3](r) : c[3];
       tr.appendChild(cell(c[2](r), cls));
@@ -568,7 +809,7 @@ function render() {
     if (openKey === rowKey(r) && panelHtml) {
       const pr = document.createElement("tr");
       const pd = document.createElement("td");
-      pd.colSpan = cols.length + 1;
+      pd.colSpan = cols.length + 2;
       pd.className = "panel";
       pd.appendChild(panelHtml);
       pr.appendChild(pd);
@@ -576,48 +817,6 @@ function render() {
     }
   });
 }
-
-// ---------- my books filter ----------
-
-function renderBookList() {
-  const box = document.getElementById("booklist");
-  box.innerHTML = "";
-  const books = Array.from(new Set(rows.map(function (r) { return r.book; }))).sort();
-  if (books.length === 0) {
-    textLine(box, "Books will appear here once you have leads.", "muted");
-    return;
-  }
-  books.forEach(function (name) {
-    const label = document.createElement("label");
-    label.className = "bookchk";
-    const cb = document.createElement("input");
-    cb.type = "checkbox";
-    cb.checked = !hiddenBooks.has(name);
-    cb.onchange = function () {
-      if (cb.checked) { hiddenBooks.delete(name); } else { hiddenBooks.add(name); }
-      saveHidden();
-      render();
-    };
-    label.appendChild(cb);
-    label.appendChild(document.createTextNode(" " + name + (isOffshore(name) ? " (offshore)" : "")));
-    box.appendChild(label);
-  });
-}
-
-document.getElementById("hideoffshore").onclick = function () {
-  OFFSHORE_TITLES.forEach(function (t) { hiddenBooks.add(t); });
-  rows.forEach(function (r) { if (isOffshore(r.book)) hiddenBooks.add(r.book); });
-  saveHidden();
-  renderBookList();
-  render();
-};
-
-document.getElementById("showall").onclick = function () {
-  hiddenBooks.clear();
-  saveHidden();
-  renderBookList();
-  render();
-};
 
 // ---------- My bets ----------
 
@@ -641,6 +840,35 @@ function statusText(b) {
     return (!isNaN(d) && d < new Date()) ? "Pending (game started)" : "Pending";
   }
   return b.status.charAt(0).toUpperCase() + b.status.slice(1);
+}
+
+function betCell(b) {
+  const td = document.createElement("td");
+  td.className = "bet";
+  if (b.type === "parlay") {
+    const t = document.createElement("div");
+    t.textContent = "Parlay (" + b.legs.length + " legs)";
+    td.appendChild(t);
+    b.legs.forEach(function (l) {
+      const d = document.createElement("div");
+      d.className = "small";
+      d.style.fontWeight = "normal";
+      d.textContent = l.player + " " + l.side + " " + l.line + " " + l.market + " @ " +
+        american(l.odds) + (l.result ? " - " + l.result + (l.actual != null ? " (" + l.actual + ")" : "") : "");
+      td.appendChild(d);
+    });
+  } else {
+    td.textContent = b.player + " " + b.side + " " + b.line + " " + b.market;
+  }
+  return td;
+}
+
+function resultText(b) {
+  if (b.type === "parlay") {
+    const graded = b.legs.filter(function (l) { return l.result; }).length;
+    return graded + " of " + b.legs.length + " legs graded";
+  }
+  return b.actual != null ? String(b.actual) : "-";
 }
 
 function setStatus(b, s) {
@@ -704,12 +932,12 @@ function renderBets() {
     const tr = document.createElement("tr");
     tr.appendChild(cell(b.logged_at));
     tr.appendChild(cell((b.paper ? "Paper" : "Real") + (b.manual ? " (manual)" : "")));
-    tr.appendChild(cell(b.player + " " + b.side + " " + b.line + " " + b.market, "bet"));
+    tr.appendChild(betCell(b));
     tr.appendChild(cell(b.book));
     tr.appendChild(cell(american(b.odds)));
     tr.appendChild(cell("$" + b.stake.toFixed(2)));
     tr.appendChild(cell(startText(b), "small"));
-    tr.appendChild(cell(b.actual != null ? String(b.actual) : "-"));
+    tr.appendChild(cell(resultText(b)));
     tr.appendChild(cell(statusText(b), b.status === "won" ? "over" : (b.status === "lost" ? "under" : "")));
     tr.appendChild(cell((b.status === "won" || b.status === "lost") ? money(profitOf(b)) : "-"));
 
@@ -832,6 +1060,8 @@ function show(data) {
   rows = data.bets;
   openKey = null;
   panelHtml = null;
+  parlay = [];
+  parlayMsg = "";
   computeStakes();
   if (data.updated) {
     status.textContent = "Last updated " + data.updated + " (" + rows.length + " results)";
@@ -840,6 +1070,7 @@ function show(data) {
   }
   renderBookList();
   render();
+  renderParlay();
 }
 
 function loadSaved() {
@@ -857,9 +1088,9 @@ leagueSelect.onchange = function () {
 document.getElementById("demo").onclick = function () {
   fetch("/demo?league=" + leagueSelect.value)
     .then(function (r) { return r.json(); })
-    .then(function (bet) {
-      show({ updated: null, bets: [bet] });
-      status.textContent = "Demo row (not a real lead, no credits used)";
+    .then(function (d) {
+      show({ updated: null, bets: d.bets });
+      status.textContent = "Demo rows (not real leads, no credits used). Try ticking two for a parlay.";
     });
 };
 
@@ -884,13 +1115,31 @@ button.onclick = function () {
     });
 };
 
+document.getElementById("stop").onclick = function () {
+  if (!confirm("Stop the Prop Finder? You can start it again with start.bat.")) return;
+  post("/shutdown", {})
+    .then(function () {
+      status.textContent = "Stopped. You can close this tab.";
+      document.getElementById("stop").disabled = true;
+      button.disabled = true;
+    })
+    .catch(function () { status.textContent = "It already looks stopped. You can close this tab."; });
+};
+
 // keep the "starts in" times fresh
 setInterval(function () { if (rows.length) render(); }, 60000);
 
-loadInjuries();
-loadSaved();
-loadMeter();
-loadBets();
+fetch("/settings")
+  .then(function (r) { return r.json(); })
+  .catch(function () { return { my_books: [] }; })
+  .then(function (s) {
+    settings = s;
+    initBookPrefs();
+    loadInjuries();
+    loadSaved();
+    loadMeter();
+    loadBets();
+  });
 </script>
 </body>
 </html>

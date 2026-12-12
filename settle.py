@@ -41,27 +41,27 @@ def nba_games(player, season, season_type, cache):
     return cache[key]
 
 
-def nba_value(bet, cache):
-    col = stats_nba.STAT_COLUMNS.get(bet["market"])
+def nba_value(leg, cache):
+    col = stats_nba.STAT_COLUMNS.get(leg["market"])
     if col is None:
-        raise ValueError(f"no stat mapping for '{bet['market']}'")
-    day = local_date(bet["commence"])
+        raise ValueError(f"no stat mapping for '{leg['market']}'")
+    day = local_date(leg["commence"])
     season = season_label(day)
     for season_type in ("Regular Season", "Playoffs"):
-        games = nba_games(bet["player"], season, season_type, cache)
+        games = nba_games(leg["player"], season, season_type, cache)
         if games is None:
-            raise ValueError(f"could not match the name '{bet['player']}' to an NBA player")
+            raise ValueError(f"could not match the name '{leg['player']}' to an NBA player")
         for g in games:
             if datetime.strptime(g["GAME_DATE"], "%b %d, %Y").date() == day:
                 return float(g[col])
     return None
 
 
-def nfl_value(bet, rows_cache):
-    col = stats_nfl.STAT_COLUMNS.get(bet["market"])
+def nfl_value(leg, rows_cache):
+    col = stats_nfl.STAT_COLUMNS.get(leg["market"])
     if col is None:
-        raise ValueError(f"no stat mapping for '{bet['market']}'")
-    game = bet.get("game") or ""
+        raise ValueError(f"no stat mapping for '{leg['market']}'")
+    game = leg.get("game") or ""
     if " @ " not in game:
         raise ValueError("no game saved (needs 'Away Team @ Home Team')")
     away_name, home_name = game.split(" @ ", 1)
@@ -70,12 +70,12 @@ def nfl_value(bet, rows_cache):
     if not teams:
         raise ValueError("could not match the team names to NFL teams")
 
-    day = local_date(bet["commence"])
+    day = local_date(leg["commence"])
     season = day.year if day.month >= 9 else day.year - 1
     if season not in rows_cache:
         rows_cache[season] = stats_nfl.load_season(season, fresh=True)
 
-    target = stats_nfl.norm(bet["player"])
+    target = stats_nfl.norm(leg["player"])
     mine = [
         r for r in rows_cache[season]
         if stats_nfl.norm(r.get("player_display_name") or r.get("player_name")) == target
@@ -90,52 +90,94 @@ def nfl_value(bet, rows_cache):
     return float(row[col])
 
 
+def settle_leg(leg, now, caches):
+    """Look up one bet or parlay leg. Returns (status or None, actual or None, message)."""
+    label = f"{leg['player']} {leg['side']} {leg['line']} {leg['market']}"
+    try:
+        start = parse_time(leg["commence"])
+    except Exception:
+        return None, None, f"{label}: no game time saved, so mark it by hand."
+    if now < start + timedelta(hours=3):
+        return None, None, f"{label}: the game hasn't finished yet."
+
+    try:
+        if leg["league"] == "nba":
+            value = nba_value(leg, caches["nba"])
+        elif leg["league"] == "nfl":
+            value = nfl_value(leg, caches["nfl"])
+        else:
+            raise ValueError("unknown league")
+    except Exception as e:
+        return None, None, f"{label}: could not check ({e})."
+
+    if value is None:
+        if now - start > timedelta(hours=36):
+            msg = (f"{label}: no stats found. If the player didn't play, sportsbooks "
+                   "usually void the bet, so mark it Push. Otherwise check the player "
+                   "name and game date.")
+        else:
+            msg = f"{label}: the result isn't posted yet. Try again later."
+        return None, None, msg
+
+    status = grade(value, float(leg["line"]), leg["side"])
+    return status, value, f"{label}: he had {value:g}, so {status.upper()}."
+
+
+def settle_parlay(bet, now, caches, messages):
+    """Grade each leg. Returns True if the parlay itself is now settled."""
+    messages.append(f"Parlay ({len(bet['legs'])} legs):")
+    for leg in bet["legs"]:
+        if leg.get("result"):
+            continue
+        status, actual, msg = settle_leg(leg, now, caches)
+        messages.append("- " + msg)
+        if status:
+            leg["result"] = status
+            leg["actual"] = actual
+
+    results = [leg.get("result") for leg in bet["legs"]]
+    if "lost" in results:
+        bet["status"] = "lost"
+        messages.append("- A leg lost, so the parlay lost.")
+        return True
+    if all(results):
+        won = [leg for leg in bet["legs"] if leg["result"] == "won"]
+        if not won:
+            bet["status"] = "push"
+            messages.append("- Every leg pushed, so the parlay is a push.")
+        else:
+            bet.setdefault("listed_odds", bet["odds"])
+            new_odds = 1.0
+            for leg in won:
+                new_odds *= float(leg["odds"])
+            bet["odds"] = new_odds
+            bet["status"] = "won"
+            extra = " Pushed legs are dropped and the payout is recalculated." \
+                if len(won) < len(results) else ""
+            messages.append("- Every leg won, so the parlay won." + extra)
+        return True
+    return False
+
+
 def settle_pending(bets):
     """Check every pending bet against real results. Returns (number settled, messages)."""
     now = datetime.now(timezone.utc)
-    nba_cache, nfl_rows = {}, {}
+    caches = {"nba": {}, "nfl": {}}
     messages = []
     changed = 0
 
     for b in bets:
         if b.get("status") != "pending":
             continue
-        label = f"{b['player']} {b['side']} {b['line']} {b['market']}"
-        try:
-            start = parse_time(b["commence"])
-        except Exception:
-            messages.append(f"{label}: no game time saved, so mark it by hand.")
+        if b.get("type") == "parlay":
+            if settle_parlay(b, now, caches, messages):
+                changed += 1
             continue
-        if now < start + timedelta(hours=3):
-            messages.append(f"{label}: the game hasn't finished yet.")
-            continue
-
-        try:
-            if b["league"] == "nba":
-                value = nba_value(b, nba_cache)
-            elif b["league"] == "nfl":
-                value = nfl_value(b, nfl_rows)
-            else:
-                raise ValueError("unknown league")
-        except Exception as e:
-            messages.append(f"{label}: could not check ({e}).")
-            continue
-
-        if value is None:
-            if now - start > timedelta(hours=36):
-                messages.append(
-                    f"{label}: no stats found. If the player didn't play, sportsbooks "
-                    "usually void the bet, so mark it Push. Otherwise check the player "
-                    "name and game date."
-                )
-            else:
-                messages.append(f"{label}: the result isn't posted yet. Try again later.")
-            continue
-
-        result = grade(value, float(b["line"]), b["side"])
-        b["status"] = result
-        b["actual"] = value
-        changed += 1
-        messages.append(f"{label}: he had {value:g}, so {result.upper()}.")
+        status, actual, msg = settle_leg(b, now, caches)
+        messages.append(msg)
+        if status:
+            b["status"] = status
+            b["actual"] = actual
+            changed += 1
 
     return changed, messages
