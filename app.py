@@ -27,6 +27,12 @@ BET_FIELDS = [
     "side", "line", "book",
 ]
 
+# Props the results checker understands, per league
+MARKETS_OK = {
+    "nba": ["points", "rebounds", "assists"],
+    "nfl": ["pass_yds", "rush_yds", "reception_yds", "receptions", "pass_tds"],
+}
+
 
 # ---------- saved leads ----------
 
@@ -106,7 +112,7 @@ def credits_info(league):
     }
 
 
-# ---------- player stats ----------
+# ---------- player stats and injuries ----------
 
 def get_stats(league, player, market, line, game):
     if league == "nba":
@@ -116,6 +122,16 @@ def get_stats(league, player, market, line, game):
         import stats_nfl
         return stats_nfl.last_five(player, market, line, game)
     return {"error": "No stats for this league."}
+
+
+def get_injuries(league):
+    if league != "nfl":
+        return {"players": {}, "note": "Injury reports are only built for NFL."}
+    try:
+        import stats_nfl
+        return stats_nfl.injury_report()
+    except Exception as e:
+        return {"error": str(e)}
 
 
 # ---------- my bets log ----------
@@ -142,18 +158,45 @@ def signature(b):
 
 
 def add_bet(data):
+    manual = bool(data.get("manual"))
     try:
         stake = float(data["stake"])
         odds = float(data["odds"])
-        fair_odds = float(data["fair_odds"])
-        ev = float(data["ev"])
+        line = float(data["line"])
+        fair_odds = None if manual else float(data["fair_odds"])
+        ev = None if manual else float(data["ev"])
     except (KeyError, TypeError, ValueError):
-        return {"ok": False, "error": "Missing or invalid stake or odds."}
+        return {"ok": False, "error": "Missing or invalid number in the bet."}
     if stake <= 0 or odds <= 1:
         return {"ok": False, "error": "Stake and odds must be positive."}
 
+    league = data.get("league")
+    if league not in LEAGUES:
+        return {"ok": False, "error": "Unknown sport."}
+    if data.get("side") not in ("Over", "Under"):
+        return {"ok": False, "error": "Side must be Over or Under."}
+    for k in ("player", "market", "book", "commence"):
+        if not str(data.get(k) or "").strip():
+            return {"ok": False, "error": f"Missing {k}."}
+    try:
+        datetime.fromisoformat(str(data["commence"]).replace("Z", "+00:00"))
+    except ValueError:
+        return {"ok": False, "error": "The game date or time isn't valid."}
+
+    event_id = data.get("event_id")
+    if manual:
+        if data["market"] not in MARKETS_OK.get(league, []):
+            return {"ok": False, "error": "That prop isn't supported for this sport."}
+        if league == "nfl" and " @ " not in (data.get("game") or ""):
+            return {"ok": False, "error": "For NFL, enter the game as "
+                                          "'Away Team @ Home Team' so results can be checked."}
+        event_id = "manual-" + str(data["commence"])[:10]
+
     bets = load_bets()
-    sig = signature(data)
+    candidate = dict(data)
+    candidate["event_id"] = event_id
+    candidate["line"] = line
+    sig = signature(candidate)
     if any(signature(b) == sig for b in bets):
         return {"ok": False, "error": "You already logged this exact bet."}
 
@@ -161,12 +204,16 @@ def add_bet(data):
     bet.update(
         {
             "id": uuid.uuid4().hex[:8],
+            "event_id": event_id,
+            "line": line,
             "logged_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "paper": bool(data.get("paper", True)),
+            "manual": manual,
             "stake": stake,
             "odds": odds,
             "fair_odds": fair_odds,
             "ev": ev,
+            "actual": None,
             "status": "pending",
         }
     )
@@ -183,6 +230,8 @@ def settle_bet(data):
     for b in bets:
         if b["id"] == data.get("id"):
             b["status"] = status
+            if status == "pending":
+                b["actual"] = None
             save_bets(bets)
             return {"ok": True}
     return {"ok": False, "error": "Bet not found."}
@@ -193,6 +242,18 @@ def delete_bet(data):
     kept = [b for b in bets if b["id"] != data.get("id")]
     save_bets(kept)
     return {"ok": len(kept) != len(bets)}
+
+
+def auto_settle():
+    try:
+        import settle
+        bets = load_bets()
+        changed, messages = settle.settle_pending(bets)
+        if changed:
+            save_bets(bets)
+        return {"ok": True, "changed": changed, "messages": messages}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
 
 
 # ---------- demo rows ----------
@@ -267,6 +328,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(credits_info(league))
         elif url.path == "/bets":
             self.send_json(load_bets())
+        elif url.path == "/injuries":
+            self.send_json(get_injuries(league))
         elif url.path == "/stats":
             try:
                 player = query.get("player", [""])[0]
@@ -307,6 +370,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(settle_bet(data))
         elif path == "/bets/delete":
             self.send_json(delete_bet(data))
+        elif path == "/bets/autosettle":
+            self.send_json(auto_settle())
         else:
             self.send(404, "Not found", "text/plain")
 

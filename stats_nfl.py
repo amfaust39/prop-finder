@@ -5,6 +5,7 @@ from collections import defaultdict
 from datetime import datetime
 
 CACHE_HOURS = 6
+INJURY_CACHE_HOURS = 2
 
 # Our market names -> the column in nflverse weekly stats
 STAT_COLUMNS = {
@@ -52,6 +53,7 @@ KEEP = [
 ] + sorted(set(STAT_COLUMNS.values()))
 
 _cache = {}
+_inj_cache = {}
 
 
 def current_season():
@@ -60,10 +62,10 @@ def current_season():
     return now.year if now.month >= 9 else now.year - 1
 
 
-def load_season(season):
+def load_season(season, fresh=False):
     """All weekly player rows for one season. Kept in memory for a few hours."""
     entry = _cache.get(season)
-    if entry and time.time() - entry["time"] < CACHE_HOURS * 3600:
+    if not fresh and entry and time.time() - entry["time"] < CACHE_HOURS * 3600:
         return entry["rows"]
     import nflreadpy as nfl
     df = nfl.load_player_stats(seasons=[season])
@@ -91,6 +93,77 @@ def team_of(row):
 def newest_first(rows):
     return sorted(rows, key=lambda r: (r["season"], r["week"]), reverse=True)
 
+
+# ---------- injury reports ----------
+
+def injury_flag(r):
+    """Turn one injury-report row into a warning, or None if nothing worth flagging."""
+    status = (r.get("report_status") or "").strip()
+    practice = (r.get("practice_status") or "").strip()
+    injury = (r.get("report_primary_injury") or r.get("practice_primary_injury") or "").strip()
+    if status in ("Out", "Doubtful"):
+        rank = 3
+    elif status == "Questionable":
+        rank = 2
+    elif status:
+        rank = 1
+    elif practice and not practice.lower().startswith("full"):
+        rank = 1
+    else:
+        return None
+    return {
+        "status": status or "No game status yet",
+        "injury": injury,
+        "practice": practice,
+        "rank": rank,
+        "team": r.get("team"),
+    }
+
+
+def injury_report(fresh=False):
+    """Flagged players from the latest weekly injury report this season."""
+    entry = _inj_cache.get("report")
+    if not fresh and entry and time.time() - entry["time"] < INJURY_CACHE_HOURS * 3600:
+        return entry["data"]
+
+    import nflreadpy as nfl
+    season = current_season()
+    rows = nfl.load_injuries(seasons=[season]).to_dicts()
+    weeks = [r["week"] for r in rows if r.get("week") is not None]
+    if not weeks:
+        raise ValueError(f"no injury reports found for the {season} season yet")
+    week = max(weeks)
+
+    players = {}
+    for r in rows:
+        if r.get("week") != week:
+            continue
+        flag = injury_flag(r)
+        if flag is None:
+            continue
+        key = norm(r.get("full_name") or "")
+        if key and (key not in players or flag["rank"] > players[key]["rank"]):
+            players[key] = flag
+
+    data = {"season": season, "week": week, "players": players}
+    _inj_cache["report"] = {"time": time.time(), "data": data}
+    return data
+
+
+def injury_for(name):
+    try:
+        report = injury_report()
+    except Exception as e:
+        return {"note": f"Injury data unavailable: {e}"}
+    rec = report["players"].get(norm(name))
+    if rec is None:
+        return {"week": report["week"], "none": True}
+    out = dict(rec)
+    out["week"] = report["week"]
+    return out
+
+
+# ---------- games, matchups, defense ----------
 
 def find_games(name, col):
     """This season's and last season's games for a player, newest first."""
@@ -249,11 +322,19 @@ def last_five(name, market, line, game_text=None):
         "avg_minutes": None,
         "matchup": matchup_history(pool, game_text, col, prev_missing),
         "defense": defense,
+        "injury": injury_for(name),
     }
 
 
 if __name__ == "__main__":
-    # python stats_nfl.py "Player Name"   (defaults to a quarterback)
-    who = sys.argv[1] if len(sys.argv) > 1 else "Patrick Mahomes"
-    result = last_five(who, "pass_yds", 250.5, "Kansas City Chiefs @ Cincinnati Bengals")
-    print(json.dumps(result, indent=2))
+    # python stats_nfl.py injuries       (lists flagged players from the injury report)
+    # python stats_nfl.py "Player Name"  (defaults to a quarterback)
+    if len(sys.argv) > 1 and sys.argv[1] == "injuries":
+        rep = injury_report()
+        print(f"Season {rep['season']}, week {rep['week']}: {len(rep['players'])} flagged players")
+        for name, rec in list(rep["players"].items())[:15]:
+            print(f"  {name}: {rec['status']} | {rec['injury']} | {rec['practice']}")
+    else:
+        who = sys.argv[1] if len(sys.argv) > 1 else "Patrick Mahomes"
+        result = last_five(who, "pass_yds", 250.5, "Kansas City Chiefs @ Cincinnati Bengals")
+        print(json.dumps(result, indent=2))

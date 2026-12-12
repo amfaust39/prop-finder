@@ -2,14 +2,16 @@
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Prop Finder</title>
 <style>
-  body { font-family: Arial, sans-serif; background: #111; color: #eee; margin: 24px; }
+  body { font-family: Arial, sans-serif; background: #111; color: #eee; margin: 24px; color-scheme: dark; }
   h1 { margin-top: 0; }
   h2 { margin-top: 40px; }
   select, button, input.num { font-size: 16px; padding: 8px 12px; margin-right: 8px; }
   input.num { width: 90px; background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; }
   label.chk { font-size: 15px; margin-right: 8px; }
+  label.bookchk { display: inline-block; margin: 4px 16px 4px 0; }
   button { background: #2a7de1; color: white; border: 0; border-radius: 4px; cursor: pointer; }
   button:disabled { background: #555; cursor: wait; }
   button.mini { font-size: 13px; padding: 5px 10px; margin: 0 2px 0 0; background: #333; }
@@ -18,6 +20,7 @@
   .meter { color: #8fc1ff; font-size: 14px; margin: 10px 0 0 0; }
   .note { color: #e0b050; margin: 12px 0; font-size: 14px; }
   .help { background: #1a1a1a; border-radius: 6px; padding: 10px 14px; font-size: 14px; color: #ccc; margin: 12px 0; }
+  details.help summary { cursor: pointer; font-weight: bold; }
   table { border-collapse: collapse; width: 100%; margin-top: 12px; }
   th { background: #222; text-align: left; padding: 8px; cursor: pointer; position: sticky; top: 0; }
   td { padding: 10px 8px; border-bottom: 1px solid #2a2a2a; }
@@ -31,10 +34,17 @@
   .panel td, .panel th { padding: 5px 14px; font-size: 14px; cursor: default; position: static; }
   .over { color: #4ade80; font-weight: bold; }
   .under { color: #f87171; font-weight: bold; }
+  .warn { color: #e0b050; font-weight: bold; }
   .section { margin-top: 14px; font-weight: bold; }
   .muted { color: #999; font-size: 14px; margin: 6px 0; }
   #bets th { cursor: default; position: static; }
   #summary div { margin: 4px 0; font-size: 15px; }
+  .form label { display: block; margin: 8px 0; font-size: 14px; }
+  .form input[type=text], .form input[type=number], .form input[type=date], .form select {
+    display: block; margin-top: 4px; font-size: 16px; padding: 8px; width: 300px; max-width: 100%;
+    background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; }
+  .form input[type=checkbox] { margin-right: 6px; }
+  #settlelog { display: none; }
 </style>
 </head>
 <body>
@@ -48,6 +58,7 @@
   <button id="demo" class="demo">Demo row</button>
   Bankroll $ <input id="bankroll" class="num" type="number" value="500" min="0">
   <label class="chk"><input type="checkbox" id="paper" checked> Log as paper bets</label>
+  <label class="chk"><input type="checkbox" id="showstarted"> Show games already started</label>
   <span id="status"></span>
 </div>
 <div class="meter" id="meter"></div>
@@ -56,6 +67,21 @@
   is active, and confirm the line and price at the sportsbook itself.
   Click any column heading to sort.
 </div>
+
+<details class="help" id="bookbox">
+  <summary>My books (choose which sportsbooks to show leads for)</summary>
+  <div id="booklist" style="margin-top:10px"></div>
+  <div style="margin-top:8px">
+    <button class="mini" id="hideoffshore">Hide offshore books</button>
+    <button class="mini" id="showall">Show all books</button>
+  </div>
+  <div class="muted">
+    Offshore books are generally not licensed by US states, so check what is
+    legal where you live. Hiding a book only hides leads at that book. The fair
+    price is still worked out from all books. Your choices are remembered.
+  </div>
+</details>
+
 <div class="help">
   <b>How to read this:</b> "Expected profit" is what you would make on average
   if you placed this same bet many times with $100 each time. Any single bet
@@ -64,9 +90,11 @@
   your bankroll, because these chances are estimates and not exact.
   The Stats button shows the player's last 5 games and his games against the
   opponent this season and last (NBA and NFL), plus how the opposing defense
-  ranks against his position (NFL). These are small samples, so use them as
-  context, not a prediction. Log bet saves a lead to the My bets section below.
+  ranks against his position and the injury report (NFL). These are small
+  samples, so use them as context, not a prediction. Log bet saves a lead to
+  the My bets section below.
 </div>
+<div id="shown" class="muted"></div>
 <table>
   <thead><tr id="head"></tr></thead>
   <tbody></tbody>
@@ -80,13 +108,48 @@
     <option value="paper">Paper bets only</option>
     <option value="real">Real bets only</option>
   </select>
+  <button id="settle">Check results</button>
+  <span id="settlestatus" class="muted"></span>
 </div>
+<div id="settlelog" class="help"></div>
+
+<details class="help" id="manual">
+  <summary>Add a bet I placed myself</summary>
+  <div class="form">
+    <label>Sport
+      <select id="m_league">
+        <option value="nba">NBA</option>
+        <option value="nfl">NFL</option>
+      </select>
+    </label>
+    <label>Player <input id="m_player" type="text" placeholder="Jalen Brunson"></label>
+    <label>Prop <select id="m_market"></select></label>
+    <label>Side
+      <select id="m_side">
+        <option>Over</option>
+        <option>Under</option>
+      </select>
+    </label>
+    <label>Line <input id="m_line" type="number" step="0.5" placeholder="25.5"></label>
+    <label>Sportsbook <input id="m_book" type="text" placeholder="FanDuel"></label>
+    <label>Odds (American) <input id="m_odds" type="text" placeholder="-110 or +134"></label>
+    <label>Stake in dollars <input id="m_stake" type="number" step="0.01" min="0"></label>
+    <label>Game date <input id="m_date" type="date"></label>
+    <label>Game (needed for NFL)
+      <input id="m_game" type="text" placeholder="Kansas City Chiefs @ Cincinnati Bengals">
+    </label>
+    <label><input type="checkbox" id="m_real" checked> Real bet (uncheck for a paper bet)</label>
+    <button id="m_add">Add bet</button>
+    <span id="m_msg" class="muted"></span>
+  </div>
+</details>
+
 <div id="summary" class="help"></div>
 <table id="bets">
   <thead>
     <tr>
       <th>Logged</th><th>Type</th><th>Bet</th><th>Bet at</th><th>Pays</th>
-      <th>Stake</th><th>Game starts</th><th>Status</th><th>Profit</th><th></th>
+      <th>Stake</th><th>Game starts</th><th>Result</th><th>Status</th><th>Profit</th><th></th>
     </tr>
   </thead>
   <tbody id="betsbody"></tbody>
@@ -95,10 +158,18 @@
 <script>
 const KELLY_FRACTION = 0.25;
 const MAX_STAKE_PCT = 0.02;
+const OFFSHORE_TITLES = ["Bovada", "BetOnline.ag", "LowVig.ag", "MyBookie.ag", "BetUS"];
+const OFFSHORE_WORDS = ["bovada", "betonline", "lowvig", "mybookie", "betus"];
 
 function american(d) {
   if (d >= 2) return "+" + Math.round((d - 1) * 100);
   return "-" + Math.round(100 / (d - 1));
+}
+
+function americanToDecimal(text) {
+  const n = parseFloat(String(text).replace("+", ""));
+  if (isNaN(n) || Math.abs(n) < 100) return null;
+  return n > 0 ? 1 + n / 100 : 1 + 100 / Math.abs(n);
 }
 
 function money(x) {
@@ -108,6 +179,37 @@ function money(x) {
 function ordinal(n) {
   const s = ["th", "st", "nd", "rd"], v = n % 100;
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+function normName(n) {
+  const s = (n || "").toLowerCase().replace(/\./g, "").replace(/'/g, "").replace(/-/g, " ");
+  const skip = ["jr", "sr", "ii", "iii", "iv", "v"];
+  return s.split(/\s+/).filter(function (p) { return p && skip.indexOf(p) === -1; }).join(" ");
+}
+
+function isOffshore(title) {
+  const t = String(title).toLowerCase();
+  return OFFSHORE_WORDS.some(function (w) { return t.indexOf(w) !== -1; });
+}
+
+function untilText(ms) {
+  const diff = ms - Date.now();
+  if (diff <= 0) return "started";
+  const mins = Math.floor(diff / 60000);
+  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+  if (d > 0) return "in " + d + "d " + h + "h";
+  if (h > 0) return "in " + h + "h " + m + "m";
+  return "in " + m + "m";
+}
+
+function clockText(ms) {
+  return new Date(ms).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
+function todayLocal() {
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" +
+    String(d.getDate()).padStart(2, "0");
 }
 
 function cell(text, cls) {
@@ -141,8 +243,65 @@ function post(path, data) {
   }).then(function (r) { return r.json(); });
 }
 
-// [sort key, heading, function that builds the cell text, cell css class]
+// ---------- injury reports (NFL) ----------
+
+let injuryState = { status: "na", map: {}, week: null };
+
+function injuryFor(r) {
+  return injuryState.status === "ok" ? injuryState.map[normName(r.player)] : null;
+}
+
+function practiceShort(p) {
+  const t = (p || "").toLowerCase();
+  if (t.indexOf("full") === 0) return "full practice";
+  if (t.indexOf("limited") === 0) return "limited practice";
+  if (t.indexOf("did not") === 0) return "did not practice";
+  return p;
+}
+
+function injuryText(r) {
+  if (injuryState.status === "na") return "n/a (NBA)";
+  if (injuryState.status === "loading") return "checking...";
+  if (injuryState.status === "error") return "unavailable";
+  const i = injuryFor(r);
+  if (!i) return "none listed";
+  return i.status + (i.injury ? " (" + i.injury + ")" : "") +
+    (i.practice ? ", " + practiceShort(i.practice) : "");
+}
+
+function injuryClass(r) {
+  const i = injuryFor(r);
+  if (!i) return "small";
+  return i.rank >= 3 ? "under" : "warn";
+}
+
+function loadInjuries() {
+  if (leagueSelect.value !== "nfl") {
+    injuryState = { status: "na", map: {}, week: null };
+    return;
+  }
+  injuryState = { status: "loading", map: {}, week: null };
+  fetch("/injuries?league=nfl")
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (d.error) {
+        injuryState = { status: "error", map: {}, week: null, error: d.error };
+      } else {
+        injuryState = { status: "ok", map: d.players || {}, week: d.week };
+      }
+      render();
+    })
+    .catch(function () {
+      injuryState = { status: "error", map: {}, week: null };
+      render();
+    });
+}
+
+// ---------- leads table ----------
+
+// [sort key, heading, function that builds the cell text, css class or function(row) -> class]
 const cols = [
+  ["startMs", "Starts", function (r) { return untilText(r.startMs) + (r.startMs < 8e15 ? " (" + clockText(r.startMs) + ")" : ""); }, "small"],
   ["ev", "Expected profit per $100", function (r) { return "+$" + (r.ev * 100).toFixed(2); }, "ev"],
   ["stake", "Suggested bet", function (r) { return "$" + r.stake.toFixed(2); }, "stake"],
   ["player", "Bet", function (r) { return r.player + " " + r.side + " " + r.line + " " + r.market; }, "bet"],
@@ -150,6 +309,7 @@ const cols = [
   ["odds", "Pays", function (r) { return american(r.odds) + "  ($10 wins $" + ((r.odds - 1) * 10).toFixed(2) + ")"; }, ""],
   ["chance", "Real chance of winning", function (r) { return (r.chance * 100).toFixed(1) + "%  (price needs " + (100 / r.odds).toFixed(1) + "%)"; }, ""],
   ["books_used", "Books agreeing", function (r) { return r.books_used; }, ""],
+  ["injRank", "Injury report", function (r) { return injuryText(r); }, injuryClass],
   ["game", "Game", function (r) { return r.game; }, "small"]
 ];
 let rows = [];
@@ -158,14 +318,25 @@ let sortDir = -1;
 let openKey = null;
 let panelHtml = null;
 let refreshCost = 15;
+let hiddenBooks = new Set();
+
+try {
+  hiddenBooks = new Set(JSON.parse(localStorage.getItem("hiddenBooks") || "[]"));
+} catch (e) {}
+
+function saveHidden() {
+  try { localStorage.setItem("hiddenBooks", JSON.stringify(Array.from(hiddenBooks))); } catch (e) {}
+}
 
 const status = document.getElementById("status");
 const leagueSelect = document.getElementById("league");
 const button = document.getElementById("refresh");
 const paperBox = document.getElementById("paper");
+const showStarted = document.getElementById("showstarted");
 const bankrollInput = document.getElementById("bankroll");
 const meter = document.getElementById("meter");
 const betFilter = document.getElementById("betfilter");
+const shownEl = document.getElementById("shown");
 
 const head = document.getElementById("head");
 cols.forEach(function (c) {
@@ -194,6 +365,8 @@ function computeStakes() {
     const full = (r.chance * r.odds - 1) / (r.odds - 1);
     const frac = Math.min(full * KELLY_FRACTION, MAX_STAKE_PCT);
     r.stake = Math.max(frac, 0) * bankroll;
+    const ms = new Date(r.commence).getTime();
+    r.startMs = isNaN(ms) ? 9e15 : ms;
   });
 }
 
@@ -202,6 +375,8 @@ bankrollInput.oninput = function () {
   computeStakes();
   render();
 };
+
+showStarted.onchange = function () { render(); };
 
 function rowKey(r) {
   return [r.event_id, r.player, r.market, r.side, r.line, r.book].join("|");
@@ -233,6 +408,21 @@ function gamesTable(games, line, side) {
   return t;
 }
 
+function addInjury(div, s) {
+  if (!s.injury) return;
+  const i = s.injury;
+  if (i.note) { textLine(div, i.note, "muted"); return; }
+  if (i.none) {
+    textLine(div, "Injury report (week " + i.week + "): no injury listed for this player.", "muted");
+  } else {
+    textLine(div, "Injury report (week " + i.week + "): " + i.status +
+      (i.injury ? ", " + i.injury : "") +
+      (i.practice ? ". Practice: " + i.practice : ""), i.rank >= 3 ? "under section" : "warn section");
+  }
+  textLine(div, "Reports update Wednesday to Friday, and the final list of inactive players " +
+    "comes about 90 minutes before kickoff, so check right before you bet.", "muted");
+}
+
 function addDefense(div, s) {
   if (!s.defense) return;
   const d = s.defense;
@@ -257,6 +447,8 @@ function addDefense(div, s) {
 function buildPanel(s, r) {
   const div = document.createElement("div");
   if (s.error) { div.textContent = s.error; return div; }
+
+  addInjury(div, s);
 
   textLine(div, s.player + " last " + s.games.length + " games, " + s.stat +
     " (line " + s.line + ")", "section");
@@ -333,17 +525,40 @@ function logBet(r) {
 }
 
 function render() {
-  rows.sort(function (a, b) {
+  const now = Date.now();
+  rows.forEach(function (r) {
+    const i = injuryFor(r);
+    r.injRank = i ? i.rank : 0;
+  });
+
+  let hiddenByBook = 0, hiddenStarted = 0;
+  const list = rows.filter(function (r) {
+    if (hiddenBooks.has(r.book)) { hiddenByBook++; return false; }
+    if (!showStarted.checked && r.startMs <= now) { hiddenStarted++; return false; }
+    return true;
+  });
+
+  shownEl.textContent = rows.length === 0 ? "" :
+    ("Showing " + list.length + " of " + rows.length + " leads" +
+    (hiddenByBook ? " | hidden by your books filter: " + hiddenByBook : "") +
+    (hiddenStarted ? " | hidden because the game already started: " + hiddenStarted : "") +
+    (injuryState.status === "ok" && injuryState.week ? " | NFL injury report: week " + injuryState.week : ""));
+
+  list.sort(function (a, b) {
     if (a[sortKey] > b[sortKey]) return sortDir;
     if (a[sortKey] < b[sortKey]) return -sortDir;
     return 0;
   });
+
   const body = document.querySelector("tbody");
   body.innerHTML = "";
-  rows.forEach(function (r) {
+  list.forEach(function (r) {
     const tr = document.createElement("tr");
     tr.className = "lead";
-    cols.forEach(function (c) { tr.appendChild(cell(c[2](r), c[3])); });
+    cols.forEach(function (c) {
+      const cls = (typeof c[3] === "function") ? c[3](r) : c[3];
+      tr.appendChild(cell(c[2](r), cls));
+    });
     const td = document.createElement("td");
     td.appendChild(miniButton(openKey === rowKey(r) ? "Hide" : "Stats", function () { toggleStats(r); }));
     td.appendChild(miniButton("Log bet", function () { logBet(r); }));
@@ -362,6 +577,48 @@ function render() {
   });
 }
 
+// ---------- my books filter ----------
+
+function renderBookList() {
+  const box = document.getElementById("booklist");
+  box.innerHTML = "";
+  const books = Array.from(new Set(rows.map(function (r) { return r.book; }))).sort();
+  if (books.length === 0) {
+    textLine(box, "Books will appear here once you have leads.", "muted");
+    return;
+  }
+  books.forEach(function (name) {
+    const label = document.createElement("label");
+    label.className = "bookchk";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !hiddenBooks.has(name);
+    cb.onchange = function () {
+      if (cb.checked) { hiddenBooks.delete(name); } else { hiddenBooks.add(name); }
+      saveHidden();
+      render();
+    };
+    label.appendChild(cb);
+    label.appendChild(document.createTextNode(" " + name + (isOffshore(name) ? " (offshore)" : "")));
+    box.appendChild(label);
+  });
+}
+
+document.getElementById("hideoffshore").onclick = function () {
+  OFFSHORE_TITLES.forEach(function (t) { hiddenBooks.add(t); });
+  rows.forEach(function (r) { if (isOffshore(r.book)) hiddenBooks.add(r.book); });
+  saveHidden();
+  renderBookList();
+  render();
+};
+
+document.getElementById("showall").onclick = function () {
+  hiddenBooks.clear();
+  saveHidden();
+  renderBookList();
+  render();
+};
+
 // ---------- My bets ----------
 
 let myBets = [];
@@ -374,7 +631,8 @@ function profitOf(b) {
 
 function startText(b) {
   const d = new Date(b.commence);
-  return isNaN(d) ? "" : d.toLocaleString();
+  if (isNaN(d)) return "";
+  return b.manual ? d.toLocaleDateString() : d.toLocaleString();
 }
 
 function statusText(b) {
@@ -404,18 +662,21 @@ function renderBets() {
   const pushes = list.filter(function (b) { return b.status === "push"; }).length;
   const pending = list.filter(function (b) { return b.status === "pending"; }).length;
   const wins = settled.filter(function (b) { return b.status === "won"; }).length;
-  let profit = 0, risked = 0, expected = 0, expChance = 0;
+  let profit = 0, risked = 0, expected = 0, expChance = 0, expCount = 0;
   settled.forEach(function (b) {
     profit += profitOf(b);
     risked += b.stake;
-    expected += b.stake * b.ev;
-    expChance += 1 / b.fair_odds;
+    if (b.fair_odds != null && b.ev != null) {
+      expected += b.stake * b.ev;
+      expChance += 1 / b.fair_odds;
+      expCount += 1;
+    }
   });
 
   const sum = document.getElementById("summary");
   sum.innerHTML = "";
   if (list.length === 0) {
-    textLine(sum, "Nothing logged yet. Click Log bet on a lead to save it here.");
+    textLine(sum, "Nothing logged yet. Click Log bet on a lead, or add a bet you placed yourself.");
   } else {
     textLine(sum, "Bets logged: " + list.length + " (waiting on results: " + pending +
       ", settled: " + (settled.length + pushes) + ")");
@@ -424,11 +685,13 @@ function renderBets() {
         (pushes ? " (+" + pushes + " push)" : "") +
         "  |  Profit: " + money(profit) +
         "  |  Return on money risked: " + (profit / risked * 100).toFixed(1) + "%");
-      textLine(sum, "Win rate: " + (wins / settled.length * 100).toFixed(1) +
-        "% (the tool expected " + (expChance / settled.length * 100).toFixed(1) +
-        "%)  |  Tool's expected profit on these bets: " + money(expected));
+      textLine(sum, "Win rate: " + (wins / settled.length * 100).toFixed(1) + "%" +
+        (expCount > 0
+          ? " (the tool expected " + (expChance / expCount * 100).toFixed(1) +
+            "% on the " + expCount + " bets it found)  |  Tool's expected profit on those: " + money(expected)
+          : ""));
     } else {
-      textLine(sum, "No settled bets yet. When a game ends, mark the bet Won or Lost.");
+      textLine(sum, "No settled bets yet. Click Check results after games end, or mark bets by hand.");
     }
     if (settled.length < 100) {
       textLine(sum, "Small samples swing wildly. Judge the tool over 100 or more settled bets, not a handful.");
@@ -440,12 +703,13 @@ function renderBets() {
   list.slice().reverse().forEach(function (b) {
     const tr = document.createElement("tr");
     tr.appendChild(cell(b.logged_at));
-    tr.appendChild(cell(b.paper ? "Paper" : "Real"));
+    tr.appendChild(cell((b.paper ? "Paper" : "Real") + (b.manual ? " (manual)" : "")));
     tr.appendChild(cell(b.player + " " + b.side + " " + b.line + " " + b.market, "bet"));
     tr.appendChild(cell(b.book));
     tr.appendChild(cell(american(b.odds)));
     tr.appendChild(cell("$" + b.stake.toFixed(2)));
     tr.appendChild(cell(startText(b), "small"));
+    tr.appendChild(cell(b.actual != null ? String(b.actual) : "-"));
     tr.appendChild(cell(statusText(b), b.status === "won" ? "over" : (b.status === "lost" ? "under" : "")));
     tr.appendChild(cell((b.status === "won" || b.status === "lost") ? money(profitOf(b)) : "-"));
 
@@ -470,6 +734,83 @@ function loadBets() {
     .then(function (r) { return r.json(); })
     .then(function (b) { myBets = b; renderBets(); });
 }
+
+// ---------- check results ----------
+
+document.getElementById("settle").onclick = function () {
+  const btn = this;
+  const st = document.getElementById("settlestatus");
+  const log = document.getElementById("settlelog");
+  btn.disabled = true;
+  st.textContent = "Checking results... this can take a minute.";
+  post("/bets/autosettle", {})
+    .then(function (res) {
+      if (!res.ok) { st.textContent = "Error: " + res.error; return; }
+      st.textContent = res.changed + " bet(s) settled.";
+      log.innerHTML = "";
+      res.messages.forEach(function (m) { textLine(log, m); });
+      log.style.display = res.messages.length ? "block" : "none";
+      loadBets();
+    })
+    .catch(function (e) { st.textContent = "Error: " + e.message; })
+    .finally(function () { btn.disabled = false; });
+};
+
+// ---------- add a bet I placed myself ----------
+
+const MANUAL_MARKETS = {
+  nba: [["points", "Points"], ["rebounds", "Rebounds"], ["assists", "Assists"]],
+  nfl: [["pass_yds", "Passing yards"], ["rush_yds", "Rushing yards"],
+        ["reception_yds", "Receiving yards"], ["receptions", "Receptions"],
+        ["pass_tds", "Passing TDs"]]
+};
+
+function fillMarkets() {
+  const sel = document.getElementById("m_market");
+  sel.innerHTML = "";
+  MANUAL_MARKETS[document.getElementById("m_league").value].forEach(function (m) {
+    const o = document.createElement("option");
+    o.value = m[0];
+    o.textContent = m[1];
+    sel.appendChild(o);
+  });
+}
+
+document.getElementById("m_league").onchange = fillMarkets;
+fillMarkets();
+document.getElementById("m_date").value = todayLocal();
+
+document.getElementById("m_add").onclick = function () {
+  const msg = document.getElementById("m_msg");
+  const val = function (id) { return document.getElementById(id).value.trim(); };
+  const dec = americanToDecimal(val("m_odds"));
+  if (dec === null) { msg.textContent = "Enter odds like -110 or +134."; return; }
+  if (!val("m_date")) { msg.textContent = "Pick the game date."; return; }
+  post("/bets/add", {
+    manual: true,
+    paper: !document.getElementById("m_real").checked,
+    league: val("m_league"),
+    game: val("m_game"),
+    commence: val("m_date") + "T20:00:00Z",
+    player: val("m_player"),
+    market: val("m_market"),
+    side: val("m_side"),
+    line: val("m_line"),
+    book: val("m_book"),
+    odds: dec,
+    stake: val("m_stake")
+  }).then(function (res) {
+    if (res.ok) {
+      msg.textContent = "Added. See the table below.";
+      ["m_player", "m_line", "m_odds", "m_stake", "m_game"].forEach(function (id) {
+        document.getElementById(id).value = "";
+      });
+      loadBets();
+    } else {
+      msg.textContent = res.error;
+    }
+  }).catch(function (e) { msg.textContent = "Error: " + e.message; });
+};
 
 // ---------- credits, refresh, loading ----------
 
@@ -497,6 +838,7 @@ function show(data) {
   } else {
     status.textContent = "No saved results yet. Click Refresh odds.";
   }
+  renderBookList();
   render();
 }
 
@@ -507,6 +849,7 @@ function loadSaved() {
 }
 
 leagueSelect.onchange = function () {
+  loadInjuries();
   loadSaved();
   loadMeter();
 };
@@ -541,6 +884,10 @@ button.onclick = function () {
     });
 };
 
+// keep the "starts in" times fresh
+setInterval(function () { if (rows.length) render(); }, 60000);
+
+loadInjuries();
 loadSaved();
 loadMeter();
 loadBets();
