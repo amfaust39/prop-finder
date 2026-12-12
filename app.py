@@ -69,6 +69,7 @@ def refresh(league):
     """Pull fresh odds (this spends API credits), then save the results."""
     props_finder.SPORT = LEAGUES[league]["sport"]
     props_finder.MARKETS = LEAGUES[league]["markets"]
+    props_finder.MIN_BOOKS = LEAGUES[league].get("min_books", config.MIN_BOOKS)
     bets = props_finder.find_prop_bets()
 
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -84,6 +85,8 @@ def refresh(league):
         if new_file:
             writer.writeheader()
         for b in bets:
+            if b.get("watch"):
+                continue   # smaller edges are not logged for the closing-price tracker
             row = {k: b.get(k) for k in HISTORY_FIELDS}
             row["timestamp"] = stamp
             row["league"] = league

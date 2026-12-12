@@ -61,6 +61,7 @@
   <button id="demo" class="demo">Demo rows</button>
   Bankroll $ <input id="bankroll" class="num" type="number" value="500" min="0">
   <label class="chk"><input type="checkbox" id="paper" checked> Log as paper bets</label>
+  <label class="chk"><input type="checkbox" id="showsmall"> Show smaller edges (+1% to +3%)</label>
   <label class="chk"><input type="checkbox" id="showstarted"> Show games already started</label>
   <button id="stop" class="stop">Stop app</button>
   <span id="status"></span>
@@ -399,13 +400,13 @@ function loadInjuries() {
 // [sort key, heading, function that builds the cell text, css class or function(row) -> class]
 const cols = [
   ["startMs", "Starts", function (r) { return untilText(r.startMs) + (r.startMs < 8e15 ? " (" + clockText(r.startMs) + ")" : ""); }, "small"],
-  ["ev", "Expected profit per $100", function (r) { return "+$" + (r.ev * 100).toFixed(2); }, "ev"],
+  ["ev", "Expected profit per $100", function (r) { return "+$" + (r.ev * 100).toFixed(2) + (r.watch ? " (small edge)" : ""); }, function (r) { return r.watch ? "warn" : "ev"; }],
   ["stake", "Suggested bet", function (r) { return "$" + r.stake.toFixed(2); }, "stake"],
   ["player", "Bet", function (r) { return r.player + " " + r.side + " " + r.line + " " + r.market; }, "bet"],
   ["book", "Bet at", function (r) { return r.book; }, ""],
   ["odds", "Pays", function (r) { return american(r.odds) + "  ($10 wins $" + ((r.odds - 1) * 10).toFixed(2) + ")"; }, ""],
   ["chance", "Real chance of winning", function (r) { return (r.chance * 100).toFixed(1) + "%  (price needs " + (100 / r.odds).toFixed(1) + "%)"; }, ""],
-  ["books_used", "Books agreeing", function (r) { return r.books_used; }, ""],
+  ["books_used", "Books agreeing", function (r) { return r.books_used + (r.nearby_books ? " (" + r.nearby_books + " at nearby lines)" : ""); }, ""],
   ["injRank", "Injury report", function (r) { return injuryText(r); }, injuryClass],
   ["game", "Game", function (r) { return r.game; }, "small"]
 ];
@@ -461,7 +462,9 @@ bankrollInput.oninput = function () {
   renderParlay();
 };
 
+ const showSmall = document.getElementById("showsmall");
 showStarted.onchange = function () { render(); };
+showSmall.onchange = function () { render(); };
 
 function rowKey(r) {
   return [r.event_id, r.player, r.market, r.side, r.line, r.book].join("|");
@@ -763,9 +766,10 @@ function render() {
     r.injRank = i ? i.rank : 0;
   });
 
-  let hiddenByBook = 0, hiddenStarted = 0;
+  let hiddenByBook = 0, hiddenStarted = 0, hiddenSmall = 0;
   const list = rows.filter(function (r) {
     if (!bookShown(r)) { hiddenByBook++; return false; }
+    if (r.watch && !showSmall.checked) { hiddenSmall++; return false; }
     if (!showStarted.checked && r.startMs <= now) { hiddenStarted++; return false; }
     return true;
   });
@@ -773,6 +777,7 @@ function render() {
   shownEl.textContent = rows.length === 0 ? "" :
     ("Showing " + list.length + " of " + rows.length + " leads" +
     (hiddenByBook ? " | hidden by your books filter: " + hiddenByBook : "") +
+    (hiddenSmall ? " | smaller edges hidden: " + hiddenSmall : "") +
     (hiddenStarted ? " | hidden because the game already started: " + hiddenStarted : "") +
     (injuryState.status === "ok" && injuryState.week ? " | NFL injury report: week " + injuryState.week : ""));
 
