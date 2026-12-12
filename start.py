@@ -11,6 +11,16 @@ def pause():
 
 
 def main():
+    if not (os.path.exists("app.py") and os.path.exists("requirements.txt")):
+        print("The other program files are missing, so this is probably still inside the ZIP.")
+        print()
+        print("Close this window, then:")
+        print("1. Find the ZIP file you downloaded.")
+        print("2. Right-click it and choose Extract All, then click Extract.")
+        print("3. Open the NEW folder that appears and double-click start.py there.")
+        pause()
+        return
+
     if not os.path.exists(".env"):
         print("First-time setup.")
         print("You need a free key from https://the-odds-api.com")
