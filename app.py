@@ -65,11 +65,12 @@ def prepare_history():
             os.replace(HISTORY_FILE, "history_old.csv")
 
 
-def refresh(league):
+def refresh(league, games=None):
     """Pull fresh odds (this spends API credits), then save the results."""
     props_finder.SPORT = LEAGUES[league]["sport"]
     props_finder.MARKETS = LEAGUES[league]["markets"]
     props_finder.MIN_BOOKS = LEAGUES[league].get("min_books", config.MIN_BOOKS)
+    props_finder.MAX_GAMES = clamp_games(games)
     bets = props_finder.find_prop_bets()
 
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -77,6 +78,8 @@ def refresh(league):
 
     with open(latest_path(league), "w") as f:
         json.dump(payload, f)
+    with open(f"board_{league}.json", "w") as f:
+        json.dump({"updated": stamp, "lines": props_finder.LAST_BOARD}, f)
 
     prepare_history()
     new_file = not os.path.exists(HISTORY_FILE)
@@ -106,7 +109,16 @@ def read_credits():
     return None
 
 
-def credits_info(league):
+def clamp_games(value):
+    """How many games to search: the number from the page, kept between 1 and 10."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return props_finder.MAX_GAMES
+    return max(1, min(n, 10))
+
+
+def credits_info(league, games=None):
     data = read_credits()
     if data is None:
         try:
@@ -119,7 +131,7 @@ def credits_info(league):
     return {
         "remaining": data["remaining"] if data else None,
         "checked": data["checked"] if data else None,
-        "cost": props_finder.MAX_GAMES * markets,
+        "cost": (games or props_finder.MAX_GAMES) * markets,
     }
 
 
@@ -442,6 +454,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(500, "page.html was not found next to app.py", "text/plain")
                 return
             self.send(200, page, "text/html; charset=utf-8")
+        elif url.path == "/board":
+            try:
+                with open(os.path.join(HERE, "board.html"), encoding="utf-8") as f:
+                    self.send(200, f.read(), "text/html; charset=utf-8")
+            except OSError:
+                self.send(500, "board.html was not found next to app.py", "text/plain")
+        elif url.path == "/boarddata":
+            try:
+                import hitrate
+                self.send_json(hitrate.build_board(league))
+            except Exception as e:
+                self.send_json({"error": str(e)})
         elif url.path == "/settings":
             self.send_json({"my_books": list(getattr(config, "MY_BOOKS", []))})
         elif url.path == "/data":
@@ -449,7 +473,7 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/demo":
             self.send_json({"bets": DEMOS[league]})
         elif url.path == "/credits":
-            self.send_json(credits_info(league))
+            self.send_json(credits_info(league, clamp_games(query.get("games", [None])[0])))
         elif url.path == "/bets":
             self.send_json(load_bets())
         elif url.path == "/injuries":
@@ -485,7 +509,7 @@ class Handler(BaseHTTPRequestHandler):
             if league not in LEAGUES:
                 league = "nba"
             try:
-                self.send_json(refresh(league))
+                self.send_json(refresh(league, data.get("games")))
             except Exception as e:
                 self.send(500, str(e), "text/plain")
         elif path == "/bets/add":

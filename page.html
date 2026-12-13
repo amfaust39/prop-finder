@@ -58,11 +58,22 @@
     <option value="nfl">NFL</option>
   </select>
   <button id="refresh">Refresh odds</button>
+  <select id="games" title="How many upcoming games to search. Each game costs 1 credit per prop type.">
+    <option value="1">Search 1 game</option>
+    <option value="2">Search 2 games</option>
+    <option value="3">Search 3 games</option>
+    <option value="4">Search 4 games</option>
+    <option value="5" selected>Search 5 games</option>
+    <option value="6">Search 6 games</option>
+    <option value="8">Search 8 games</option>
+    <option value="10">Search 10 games</option>
+  </select>
   <button id="demo" class="demo">Demo rows</button>
   Bankroll $ <input id="bankroll" class="num" type="number" value="500" min="0">
   <label class="chk"><input type="checkbox" id="paper" checked> Log as paper bets</label>
   <label class="chk"><input type="checkbox" id="showsmall"> Show smaller edges (+1% to +3%)</label>
   <label class="chk"><input type="checkbox" id="showstarted"> Show games already started</label>
+  <a href="/board" style="margin-right:12px;color:#8fc1ff">Hit-rate board</a>
   <button id="stop" class="stop">Stop app</button>
   <span id="status"></span>
 </div>
@@ -260,6 +271,15 @@ const bankrollInput = document.getElementById("bankroll");
 const meter = document.getElementById("meter");
 const betFilter = document.getElementById("betfilter");
 const shownEl = document.getElementById("shown");
+const gamesSelect = document.getElementById("games");
+try {
+  const savedGames = localStorage.getItem("games");
+  if (savedGames) gamesSelect.value = savedGames;
+} catch (e) {}
+gamesSelect.onchange = function () {
+  try { localStorage.setItem("games", gamesSelect.value); } catch (e) {}
+  loadMeter();
+};
 
 // ---------- settings and my books ----------
 
@@ -1048,7 +1068,7 @@ document.getElementById("m_add").onclick = function () {
 // ---------- credits, refresh, loading ----------
 
 function loadMeter() {
-  fetch("/credits?league=" + leagueSelect.value)
+  fetch("/credits?league=" + leagueSelect.value + "&games=" + gamesSelect.value)
     .then(function (r) { return r.json(); })
     .then(function (c) {
       refreshCost = c.cost;
@@ -1106,7 +1126,7 @@ button.onclick = function () {
   fetch("/refresh", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ league: leagueSelect.value })
+    body: JSON.stringify({ league: leagueSelect.value, games: Number(gamesSelect.value) })
   })
     .then(function (r) {
       if (!r.ok) { return r.text().then(function (t) { throw new Error(t); }); }

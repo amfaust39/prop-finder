@@ -19,10 +19,16 @@ NEARBY = getattr(config, "NEARBY", {})
 NEARBY_MAX_SHIFT = getattr(config, "NEARBY_MAX_SHIFT", 0.0)
 
 ND = NormalDist()
+LAST_BOARD = []   # every line at your books from the latest refresh
 
 
 def clamp(p):
     return min(max(p, 0.001), 0.999)
+
+
+def is_mine(title):
+    mine = getattr(config, "MY_BOOKS", [])
+    return (not mine) or title in mine
 
 
 def build_entries(books):
@@ -41,7 +47,7 @@ def build_entries(books):
     return entries
 
 
-def leads_for_game(data, game, matchup):
+def leads_for_game(data, game, matchup, board=None):
     results = []
 
     # (market, player) -> book -> line -> {"Over": price, "Under": price}
@@ -79,6 +85,25 @@ def leads_for_game(data, game, matchup):
                 if t2 not in others or d < others[t2][0]:
                     others[t2] = (d, adj)
 
+            # keep every line at your books for the hit-rate board
+            if board is not None and is_mine(title):
+                board.append(
+                    {
+                        "game": matchup,
+                        "event_id": game["id"],
+                        "commence": game["commence_time"],
+                        "player": player,
+                        "market": market.replace("player_", ""),
+                        "market_key": market,
+                        "line": line,
+                        "book": title,
+                        "over_odds": prices["Over"],
+                        "under_odds": prices["Under"],
+                        "fair_over": median(a for _, a in others.values()) if len(others) >= 2 else None,
+                        "books_used": len(others),
+                    }
+                )
+
             if len(others) < MIN_BOOKS:
                 continue
 
@@ -112,13 +137,17 @@ def leads_for_game(data, game, matchup):
 
 
 def find_prop_bets():
+    global LAST_BOARD
     results = []
+    board = []
     events = get_events(SPORT)[:MAX_GAMES]
 
     for game in events:
         data = get_props(SPORT, game["id"], MARKETS)
         matchup = f"{game['away_team']} @ {game['home_team']}"
-        results.extend(leads_for_game(data, game, matchup))
+        results.extend(leads_for_game(data, game, matchup, board))
+
+    LAST_BOARD = board
 
     # drop any prop where both Over and Under were flagged (books disagree too much)
     sides_seen = defaultdict(set)

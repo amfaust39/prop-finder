@@ -11,3 +11,6 @@ my_bets.json
 credits.json
 stats_cache.json
 .installed
+start.bat
+stop.bat
+board_*.json

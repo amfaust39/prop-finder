@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hit-rate board</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #111; color: #eee; margin: 24px; color-scheme: dark; }
+  a { color: #8fc1ff; }
+  select, button, input[type=text] { font-size: 16px; padding: 8px 12px; margin: 4px 8px 4px 0;
+    background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; }
+  button { background: #2a7de1; border: 0; color: #fff; cursor: pointer; }
+  button:disabled { background: #555; cursor: wait; }
+  button.mini { font-size: 13px; padding: 5px 10px; background: #333; margin: 0; }
+  table { border-collapse: collapse; width: 100%; margin-top: 12px; }
+  th { background: #222; text-align: left; padding: 8px; cursor: pointer; position: sticky; top: 0; }
+  td { padding: 9px 8px; border-bottom: 1px solid #2a2a2a; }
+  tr:hover td { background: #1b1b1b; }
+  .good { color: #4ade80; font-weight: bold; }
+  .ok { color: #8fe0a8; font-weight: bold; }
+  .warn { color: #e0b050; font-weight: bold; }
+  .bad { color: #f87171; font-weight: bold; }
+  .bet { font-weight: bold; }
+  .small { color: #999; font-size: 13px; }
+  .muted { color: #999; font-size: 14px; margin: 6px 0; }
+  .note { color: #e0b050; margin: 12px 0; font-size: 14px; }
+</style>
+</head>
+<body>
+<h1>Hit-rate board (NFL)</h1>
+<div><a href="/">Back to the main page</a></div>
+<div class="note">
+  A research view, not a guarantee. Books set lines knowing the same history, so
+  hit rates often sit near 50%, and a very high one can mean the line just moved.
+  Ten games is a small sample. Confirm the player is active and the price at the
+  sportsbook before betting.
+</div>
+<div>
+  <select id="filter">
+    <option value="all">Show everything</option>
+    <option value="lean">Lean or better</option>
+    <option value="strong">Strong lean only</option>
+  </select>
+  <input type="text" id="search" placeholder="Search a player">
+  <label><input type="checkbox" id="showstarted"> Show games already started</label>
+  <button id="logpicks">Paper-log the leans ($1 each)</button>
+  <span id="msg" class="muted"></span>
+</div>
+<div id="info" class="muted">Loading... the first time can take up to 30 seconds.</div>
+<table>
+  <thead><tr id="head"></tr></thead>
+  <tbody id="body"></tbody>
+</table>
+
+<script>
+const LABEL_CLASS = { "Strong lean": "good", "Lean": "ok", "Slight lean": "warn", "Check role/news": "warn" };
+
+function american(d) {
+  if (d >= 2) return "+" + Math.round((d - 1) * 100);
+  return "-" + Math.round(100 / (d - 1));
+}
+
+function ordinal(n) {
+  const s = ["th", "st", "nd", "rd"], v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+function hitsText(h, n) {
+  return (n && h != null) ? h + "/" + n + " (" + Math.round(100 * h / n) + "%)" : "-";
+}
+
+function untilText(ms) {
+  const diff = ms - Date.now();
+  if (diff <= 0) return "started";
+  const mins = Math.floor(diff / 60000);
+  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+  if (d > 0) return "in " + d + "d " + h + "h";
+  if (h > 0) return "in " + h + "h " + m + "m";
+  return "in " + m + "m";
+}
+
+function post(path, data) {
+  return fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data)
+  }).then(function (r) { return r.json(); });
+}
+
+function cell(text, cls) {
+  const td = document.createElement("td");
+  td.textContent = text;
+  if (cls) td.className = cls;
+  return td;
+}
+
+// [sort key, heading, text, css class]
+const cols = [
+  ["order", "Rating", function (r) { return r.label; }, function (r) { return LABEL_CLASS[r.label] || "small"; }],
+  ["score", "Score", function (r) { return r.side === "-" ? "-" : r.score.toFixed(0); }, ""],
+  ["player", "Bet", function (r) {
+    return r.side === "-" ? r.player + " " + r.line + " " + r.market
+      : r.player + " " + r.side + " " + r.line + " " + r.market; }, "bet"],
+  ["price", "FanDuel pays", function (r) { return r.price ? american(r.price) : "-"; }, ""],
+  ["l10", "Last 10", function (r) { return hitsText(r.l10_hits, r.l10_n); }, ""],
+  ["season", "Season", function (r) { return hitsText(r.season_hits, r.season_n); }, ""],
+  ["avg10", "Avg last 10", function (r) { return r.avg10 == null ? "-" : r.avg10 + " vs " + r.line; }, ""],
+  ["def_rank", "Opp. defense", function (r) {
+    return r.def_rank ? ordinal(r.def_rank) + " of " + r.def_of + " (1st = allows most)" : "-"; }, "small"],
+  ["injury", "Injury", function (r) { return r.injury || "none listed"; },
+    function (r) { return r.injury ? "warn" : "small"; }],
+  ["startMs", "Starts", function (r) { return untilText(r.startMs); }, "small"],
+  ["game", "Game", function (r) { return r.game; }, "small"]
+];
+
+let rows = [];
+let sortKey = "order";
+let sortDir = -1;
+
+const head = document.getElementById("head");
+cols.forEach(function (c) {
+  const th = document.createElement("th");
+  th.textContent = c[1];
+  th.onclick = function () {
+    if (sortKey === c[0]) { sortDir = -sortDir; } else { sortKey = c[0]; sortDir = -1; }
+    render();
+  };
+  head.appendChild(th);
+});
+head.appendChild(document.createElement("th"));
+
+function visible() {
+  const f = document.getElementById("filter").value;
+  const q = document.getElementById("search").value.trim().toLowerCase();
+  const started = document.getElementById("showstarted").checked;
+  const now = Date.now();
+  return rows.filter(function (r) {
+    if (!started && r.startMs <= now) return false;
+    if (q && r.player.toLowerCase().indexOf(q) === -1) return false;
+    if (f === "strong" && r.label !== "Strong lean") return false;
+    if (f === "lean" && r.label !== "Strong lean" && r.label !== "Lean") return false;
+    return true;
+  });
+}
+
+function logOne(r, stake) {
+  return post("/bets/add", {
+    manual: true,
+    paper: true,
+    league: "nfl",
+    game: r.game,
+    commence: r.commence,
+    player: r.player,
+    market: r.market,
+    side: r.side,
+    line: r.line,
+    book: r.book,
+    odds: r.price,
+    stake: stake
+  });
+}
+
+function render() {
+  const list = visible();
+  list.sort(function (a, b) {
+    const x = a[sortKey], y = b[sortKey];
+    if (x == null && y == null) return 0;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    if (x > y) return sortDir;
+    if (x < y) return -sortDir;
+    return 0;
+  });
+  const body = document.getElementById("body");
+  body.innerHTML = "";
+  list.forEach(function (r) {
+    const tr = document.createElement("tr");
+    cols.forEach(function (c) {
+      const cls = (typeof c[3] === "function") ? c[3](r) : c[3];
+      tr.appendChild(cell(c[2](r), cls));
+    });
+    const td = document.createElement("td");
+    if (r.side !== "-") {
+      const b = document.createElement("button");
+      b.className = "mini";
+      b.textContent = "Log paper bet";
+      b.onclick = function () {
+        const a = prompt("Paper stake in dollars:", "1");
+        if (a === null) return;
+        const stake = parseFloat(a);
+        if (!(stake > 0)) return;
+        logOne(r, stake).then(function (res) {
+          document.getElementById("msg").textContent = res.ok ? "Logged. See My bets on the main page." : res.error;
+        });
+      };
+      td.appendChild(b);
+    }
+    tr.appendChild(td);
+    body.appendChild(tr);
+  });
+}
+
+document.getElementById("filter").onchange = render;
+document.getElementById("search").oninput = render;
+document.getElementById("showstarted").onchange = render;
+
+document.getElementById("logpicks").onclick = async function () {
+  const btn = this;
+  const picks = visible().filter(function (r) { return r.label === "Strong lean" || r.label === "Lean"; });
+  if (picks.length === 0) { document.getElementById("msg").textContent = "No leans in the current view."; return; }
+  if (!confirm("Log " + picks.length + " paper bets at $1 each? Check results on the main page will grade them.")) return;
+  btn.disabled = true;
+  let ok = 0, skipped = 0;
+  for (const r of picks) {
+    try {
+      const res = await logOne(r, 1);
+      if (res.ok) { ok++; } else { skipped++; }
+    } catch (e) { skipped++; }
+  }
+  btn.disabled = false;
+  document.getElementById("msg").textContent =
+    "Logged " + ok + " paper bets" + (skipped ? " (" + skipped + " skipped, already logged)" : "") + ".";
+};
+
+fetch("/boarddata?league=nfl")
+  .then(function (r) { return r.json(); })
+  .then(function (d) {
+    const info = document.getElementById("info");
+    if (d.error) { info.textContent = d.error; return; }
+    rows = d.rows;
+    rows.forEach(function (r) {
+      const ms = new Date(r.commence).getTime();
+      r.startMs = isNaN(ms) ? 9e15 : ms;
+      r.l10 = r.l10_n ? r.l10_hits / r.l10_n : null;
+      r.season = r.season_n ? r.season_hits / r.season_n : null;
+    });
+    info.textContent = "Lines from the refresh at " + d.updated + " | " + rows.length +
+      " lines | injury report week " + (d.injury_week || "unavailable") +
+      " | ratings are a simple formula, so judge them by results over several weeks";
+    render();
+  })
+  .catch(function (e) { document.getElementById("info").textContent = "Error: " + e.message; });
+
+setInterval(render, 60000);
+</script>
+</body>
+</html>
