@@ -128,6 +128,7 @@
     <option value="real">Real bets only</option>
   </select>
   <button id="settle">Check results</button>
+  <button id="emailresults" class="mini">Email my results</button>
   <span id="settlestatus" class="muted"></span>
 </div>
 <div id="settlelog" class="help"></div>
@@ -905,6 +906,21 @@ function deleteBet(b) {
   post("/bets/delete", { id: b.id }).then(loadBets);
 }
 
+function ratingBreakdown(sum, settled) {
+  const groups = {};
+  settled.forEach(function (b) {
+    if (!b.rating) return;
+    const g = groups[b.rating] || (groups[b.rating] = { w: 0, l: 0, profit: 0 });
+    if (b.status === "won") { g.w += 1; } else { g.l += 1; }
+    g.profit += profitOf(b);
+  });
+  const order = ["Strong lean", "Lean", "Slight lean", "No bet", "Mixed signals", "Check role/news", "Few games"];
+  const parts = order.filter(function (k) { return groups[k]; }).map(function (k) {
+    return k + " " + groups[k].w + "-" + groups[k].l + " (" + money(groups[k].profit) + ")";
+  });
+  if (parts.length) textLine(sum, "By rating: " + parts.join("  |  "));
+}
+
 function renderBets() {
   const filter = betFilter.value;
   const list = myBets.filter(function (b) {
@@ -946,6 +962,7 @@ function renderBets() {
     } else {
       textLine(sum, "No settled bets yet. Click Check results after games end, or mark bets by hand.");
     }
+    ratingBreakdown(sum, settled);
     if (settled.length < 100) {
       textLine(sum, "Small samples swing wildly. Judge the tool over 100 or more settled bets, not a handful.");
     }
@@ -956,7 +973,7 @@ function renderBets() {
   list.slice().reverse().forEach(function (b) {
     const tr = document.createElement("tr");
     tr.appendChild(cell(b.logged_at));
-    tr.appendChild(cell((b.paper ? "Paper" : "Real") + (b.manual ? " (manual)" : "")));
+    tr.appendChild(cell((b.paper ? "Paper" : "Real") + (b.manual ? " (manual)" : "") + (b.rating ? " - " + b.rating : "")));
     tr.appendChild(betCell(b));
     tr.appendChild(cell(b.book));
     tr.appendChild(cell(american(b.odds)));
@@ -1007,6 +1024,14 @@ document.getElementById("settle").onclick = function () {
     })
     .catch(function (e) { st.textContent = "Error: " + e.message; })
     .finally(function () { btn.disabled = false; });
+};
+
+document.getElementById("emailresults").onclick = function () {
+  const st = document.getElementById("settlestatus");
+  st.textContent = "Sending email...";
+  post("/email/results", {})
+    .then(function (res) { st.textContent = res.ok ? res.message : "Email failed: " + res.error; })
+    .catch(function (e) { st.textContent = "Email failed: " + e.message; });
 };
 
 // ---------- add a bet I placed myself ----------

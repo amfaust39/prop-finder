@@ -19,11 +19,12 @@
   .good { color: #4ade80; font-weight: bold; }
   .ok { color: #8fe0a8; font-weight: bold; }
   .warn { color: #e0b050; font-weight: bold; }
-  .bad { color: #f87171; font-weight: bold; }
   .bet { font-weight: bold; }
   .small { color: #999; font-size: 13px; }
   .muted { color: #999; font-size: 14px; margin: 6px 0; }
   .note { color: #e0b050; margin: 12px 0; font-size: 14px; }
+  details { background: #1a1a1a; border-radius: 6px; padding: 10px 14px; font-size: 14px; color: #ccc; margin: 12px 0; }
+  summary { cursor: pointer; font-weight: bold; }
 </style>
 </head>
 <body>
@@ -35,6 +36,22 @@
   Ten games is a small sample. Confirm the player is active and the price at the
   sportsbook before betting.
 </div>
+<details>
+  <summary>How the rating works</summary>
+  <div style="margin-top:8px">
+    The score blends the last-10 hit rate (45%), how far the last-10 average sits from
+    the line (35%), and the season hit rate (20%, once there are 6 games), plus a small
+    nudge for the opposing defense and the market's fair price. Strong lean, Lean, and
+    Slight lean are cutoffs on that score. "Check role/news" means the average is more
+    than 35% away from the line, which usually means something changed (role, quarterback,
+    injury), so it isn't rated. "Mixed signals" means the hit rate and the average disagree.
+    The cutoffs are guesses. Judge the ratings by how logged bets do over many weeks.
+    <br><br>
+    Limit: the stats data only has a row when a player recorded a stat, so games where he
+    had nothing are left out of the hit rates. That flatters Overs and hurts Unders. The
+    Season column shows how many team games he has no stats in.
+  </div>
+</details>
 <div>
   <select id="filter">
     <option value="all">Show everything</option>
@@ -44,6 +61,7 @@
   <input type="text" id="search" placeholder="Search a player">
   <label><input type="checkbox" id="showstarted"> Show games already started</label>
   <button id="logpicks">Paper-log the leans ($1 each)</button>
+  <button id="emailpicks">Email these picks</button>
   <span id="msg" class="muted"></span>
 </div>
 <div id="info" class="muted">Loading... the first time can take up to 30 seconds.</div>
@@ -94,7 +112,7 @@ function cell(text, cls) {
   return td;
 }
 
-// [sort key, heading, text, css class]
+// [sort key, heading, text, css class or function(row) -> class]
 const cols = [
   ["order", "Rating", function (r) { return r.label; }, function (r) { return LABEL_CLASS[r.label] || "small"; }],
   ["score", "Score", function (r) { return r.side === "-" ? "-" : r.score.toFixed(0); }, ""],
@@ -102,13 +120,18 @@ const cols = [
     return r.side === "-" ? r.player + " " + r.line + " " + r.market
       : r.player + " " + r.side + " " + r.line + " " + r.market; }, "bet"],
   ["price", "FanDuel pays", function (r) { return r.price ? american(r.price) : "-"; }, ""],
-  ["l10", "Last 10", function (r) { return hitsText(r.l10_hits, r.l10_n); }, ""],
-  ["season", "Season", function (r) { return hitsText(r.season_hits, r.season_n); }, ""],
+  ["l10", "Last 10", function (r) {
+    return hitsText(r.l10_hits, r.l10_n) + (r.from_last ? " (" + r.from_last + " from last season)" : ""); }, ""],
+  ["season", "Season", function (r) {
+    return hitsText(r.season_hits, r.season_n) +
+      (r.no_stat_games ? ", no stats in " + r.no_stat_games + " team games" : ""); }, ""],
   ["avg10", "Avg last 10", function (r) { return r.avg10 == null ? "-" : r.avg10 + " vs " + r.line; }, ""],
   ["def_rank", "Opp. defense", function (r) {
     return r.def_rank ? ordinal(r.def_rank) + " of " + r.def_of + " (1st = allows most)" : "-"; }, "small"],
   ["injury", "Injury", function (r) { return r.injury || "none listed"; },
     function (r) { return r.injury ? "warn" : "small"; }],
+  ["tm", "Teammates out", function (r) { return (r.teammates || []).join("; ") || "none listed"; },
+    function (r) { return (r.teammates || []).length ? "warn" : "small"; }],
   ["startMs", "Starts", function (r) { return untilText(r.startMs); }, "small"],
   ["game", "Game", function (r) { return r.game; }, "small"]
 ];
@@ -156,7 +179,9 @@ function logOne(r, stake) {
     line: r.line,
     book: r.book,
     odds: r.price,
-    stake: stake
+    stake: stake,
+    rating: r.label,
+    score: r.score
   });
 }
 
@@ -222,6 +247,17 @@ document.getElementById("logpicks").onclick = async function () {
     "Logged " + ok + " paper bets" + (skipped ? " (" + skipped + " skipped, already logged)" : "") + ".";
 };
 
+document.getElementById("emailpicks").onclick = function () {
+  const btn = this;
+  const msg = document.getElementById("msg");
+  btn.disabled = true;
+  msg.textContent = "Sending email...";
+  post("/email/picks", {})
+    .then(function (res) { msg.textContent = res.ok ? res.message : "Email failed: " + res.error; })
+    .catch(function (e) { msg.textContent = "Email failed: " + e.message; })
+    .finally(function () { btn.disabled = false; });
+};
+
 fetch("/boarddata?league=nfl")
   .then(function (r) { return r.json(); })
   .then(function (d) {
@@ -233,6 +269,7 @@ fetch("/boarddata?league=nfl")
       r.startMs = isNaN(ms) ? 9e15 : ms;
       r.l10 = r.l10_n ? r.l10_hits / r.l10_n : null;
       r.season = r.season_n ? r.season_hits / r.season_n : null;
+      r.tm = (r.teammates || []).length;
     });
     info.textContent = "Lines from the refresh at " + d.updated + " | " + rows.length +
       " lines | injury report week " + (d.injury_week || "unavailable") +

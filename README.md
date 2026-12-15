@@ -26,6 +26,9 @@ lose. If gambling stops being fun, call 1-800-GAMBLER.
   paper or real
 - "Check results" marks your bets Won, Lost, or Push from box scores
 - Tracks closing line value with `track.py`
+- Hit-rate board (NFL): every FanDuel prop with last-10 and season hit rates,
+  opposing defense rank, injury status, and a simple lean rating. It is a
+  research view, and the ratings are a formula, not a guarantee.
 
 ## Setup (Windows)
 
@@ -70,6 +73,19 @@ open http://localhost:8000.
 - **Add a bet I placed myself** logs bets the tool didn't suggest.
 - Sorting, bankroll changes, and the My bets section cost no credits.
 
+## Email (optional)
+
+The tool can email you your results and the board's picks, and send picks to
+friends. For Gmail: turn on 2-Step Verification, create an app password at
+myaccount.google.com/apppasswords, then add these lines to your .env file and
+restart the app:
+
+    EMAIL_ADDRESS=you@gmail.com
+    EMAIL_APP_PASSWORD=your16characterpassword
+    EMAIL_TO=you@gmail.com,friend@example.com
+
+Never share your .env file. Use "Email my results" under My bets and "Email
+these picks" on the Hit-rate board.
 ## Credits
 
 The Odds API charges 1 credit per prop type per game. A refresh costs about

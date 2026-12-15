@@ -4,6 +4,10 @@ import stats_nba
 import stats_nfl
 
 
+class NoRow(Exception):
+    """The game's stats are posted, but this player has no row in them."""
+
+
 def parse_time(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
@@ -75,15 +79,19 @@ def nfl_value(leg, rows_cache):
     if season not in rows_cache:
         rows_cache[season] = stats_nfl.load_season(season, fresh=True)
 
+    in_game = [
+        r for r in rows_cache[season]
+        if stats_nfl.team_of(r) in teams and r.get("opponent_team") in teams
+    ]
     target = stats_nfl.norm(leg["player"])
     mine = [
-        r for r in rows_cache[season]
+        r for r in in_game
         if stats_nfl.norm(r.get("player_display_name") or r.get("player_name")) == target
-        and stats_nfl.team_of(r) in teams
-        and r.get("opponent_team") in teams
     ]
     if not mine:
-        return None
+        if in_game:
+            raise NoRow()   # the game's stats are posted, but he isn't in them
+        return None         # the game's stats aren't posted yet
     row = max(mine, key=lambda r: r["week"])
     if row.get(col) is None:
         return None
@@ -107,14 +115,19 @@ def settle_leg(leg, now, caches):
             value = nfl_value(leg, caches["nfl"])
         else:
             raise ValueError("unknown league")
+    except NoRow:
+        return None, None, (
+            f"{label}: the game's stats are posted but he has no row. Either he didn't play "
+            "(the book usually voids the bet, so mark it Push) or he played without recording "
+            "this stat (an Under wins, an Over loses). Check the box score and mark it by hand."
+        )
     except Exception as e:
         return None, None, f"{label}: could not check ({e})."
 
     if value is None:
-        if now - start > timedelta(hours=36):
-            msg = (f"{label}: no stats found. If the player didn't play, sportsbooks "
-                   "usually void the bet, so mark it Push. Otherwise check the player "
-                   "name and game date.")
+        if leg["league"] == "nba" and now - start > timedelta(hours=36):
+            msg = (f"{label}: no game found. If the player didn't play, sportsbooks usually "
+                   "void the bet, so mark it Push. Otherwise check the player name and game date.")
         else:
             msg = f"{label}: the result isn't posted yet. Try again later."
         return None, None, msg

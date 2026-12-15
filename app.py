@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
 
 import config
+import emailer
 import props_explore
 import props_finder
 from config import LEAGUES
@@ -261,6 +262,8 @@ def add_parlay(data):
         "listed_odds": odds,
         "fair_odds": 1 / p,
         "ev": ev,
+            "rating": data.get("rating"),
+            "score": data.get("score"),
         "actual": None,
         "status": "pending",
         "legs": clean,
@@ -334,6 +337,8 @@ def add_bet(data):
             "odds": odds,
             "fair_odds": fair_odds,
             "ev": ev,
+            "rating": data.get("rating"),
+            "score": data.get("score"),
             "actual": None,
             "status": "pending",
         }
@@ -520,6 +525,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(delete_bet(data))
         elif path == "/bets/autosettle":
             self.send_json(auto_settle())
+        elif path == "/email/picks":
+            self.send_json(emailer.run("picks"))
+        elif path == "/email/results":
+            self.send_json(emailer.run("results"))
         elif path == "/shutdown":
             self.send_json({"ok": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()

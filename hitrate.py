@@ -6,6 +6,7 @@ from statistics import mean
 import stats_nfl
 
 LABEL_RANK = {"Strong lean": 4, "Lean": 3, "Slight lean": 2, "No bet": 1, "Check role/news": 1}
+GROUPS = stats_nfl.POSITION_GROUPS
 
 
 def clip(x, lo, hi):
@@ -37,6 +38,26 @@ def defense_rank(pool, game, col, memo):
         except Exception:
             memo[key] = None
     return memo[key]
+
+
+def teammates_out(pool, name, col, injuries):
+    """Injured teammates (Out or Doubtful) at the same position, plus QBs for receiving props."""
+    if not injuries:
+        return []
+    team = stats_nfl.team_of(pool[0])
+    wanted = {GROUPS.get(pool[0].get("position"))}
+    if col == "receiving_yards":
+        wanted.add("QB")
+    me = stats_nfl.norm(name)
+    out = []
+    for key, rec in injuries["players"].items():
+        if key == me or rec.get("team") != team or rec.get("rank", 0) < 3:
+            continue
+        group = GROUPS.get(rec.get("position"))
+        if group and group in wanted:
+            who = rec.get("name") or key.title()
+            out.append(f"{who} ({rec.get('position')}, {rec['status']})")
+    return out[:4]
 
 
 def evaluate(lr, pool, col, season, def_rank, injury):
@@ -71,9 +92,9 @@ def evaluate(lr, pool, col, season, def_rank, injury):
 
     hits10 = count_hits(last10, line, side)
     agree = hits10 / n10 >= 0.5 and (avg10 >= line if side == "Over" else avg10 <= line)
+    gap = abs(avg10 - line) / line if line else 0
 
     inj_rank = injury["rank"] if injury else 0
-    gap = abs(avg10 - line) / line if line else 0
     if inj_rank >= 3:
         label = "Skip (injury)"
     elif n10 < 6:
@@ -102,6 +123,7 @@ def evaluate(lr, pool, col, season, def_rank, injury):
         "price": price,
         "l10_hits": hits10,
         "l10_n": n10,
+        "from_last": sum(1 for r in pool[:10] if r.get("season") != season),
         "season_hits": count_hits(this_season, line, side) if this_season else None,
         "season_n": len(this_season),
         "avg10": round(avg10, 1),
@@ -142,6 +164,12 @@ def build_board(league):
         if key:
             index[key].append(r)
 
+    team_weeks = defaultdict(set)   # every week each team played this season
+    for r in cur:
+        team = stats_nfl.team_of(r)
+        if team and r.get("week") is not None and r.get("season_type") in (None, "REG"):
+            team_weeks[team].add(r["week"])
+
     try:
         injuries = stats_nfl.injury_report()
     except Exception:
@@ -155,6 +183,7 @@ def build_board(league):
             continue
         row = {k: lr.get(k) for k in
                ("player", "market", "line", "game", "commence", "book", "over_odds", "under_odds")}
+        row["teammates"] = []
         pool = player_pool(index, lr["player"], col)
         if not pool:
             row.update({"side": "-", "label": "No history", "order": 0, "score": 0, "injury": None})
@@ -165,6 +194,12 @@ def build_board(league):
         rank = defense_rank(pool, lr["game"], col, memo)
         row.update(evaluate(lr, pool, col, season, rank, injury))
         row["injury"] = injury_text(injury)
+        row["teammates"] = teammates_out(pool, lr["player"], col, injuries)
+
+        team = stats_nfl.team_of(pool[0])
+        played = {r["week"] for r in pool
+                  if r.get("season") == season and r.get("season_type") in (None, "REG")}
+        row["no_stat_games"] = max(0, len(team_weeks.get(team, ())) - len(played))
         out.append(row)
 
     return {

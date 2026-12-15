@@ -116,7 +116,7 @@ def injury_flag(r):
         "injury": injury,
         "practice": practice,
         "rank": rank,
-        "team": r.get("team"),
+        "team": r.get("team"), "position": r.get("position"), "name": r.get("full_name"),
     }
 
 
