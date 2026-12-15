@@ -92,7 +92,7 @@ def evaluate(lr, pool, col, season, def_rank, injury):
 
     hits10 = count_hits(last10, line, side)
     agree = hits10 / n10 >= 0.5 and (avg10 >= line if side == "Over" else avg10 <= line)
-    gap = abs(avg10 - line) / line if line else 0
+    gap = abs(avg10 - line) / max(line, 30) if line else 0
 
     inj_rank = injury["rank"] if injury else 0
     if inj_rank >= 3:
@@ -131,6 +131,16 @@ def evaluate(lr, pool, col, season, def_rank, injury):
         "def_rank": def_rank[0] if def_rank else None,
         "def_of": def_rank[1] if def_rank else None,
     }
+
+
+def link_roles(rows):
+    """If one prop of a player looks like a role change, don't rate his other props either."""
+    flagged = {r["player"] for r in rows if r.get("label") == "Check role/news"}
+    for r in rows:
+        if r["player"] in flagged and r.get("label") in (
+                "Strong lean", "Lean", "Slight lean", "No bet", "Mixed signals"):
+            r["label"] = "Check role/news"
+            r["order"] = LABEL_RANK["Check role/news"] * 1000 + r.get("score", 0)
 
 
 def injury_text(injury):
@@ -207,6 +217,7 @@ def build_board(league):
 
     return {
         "updated": saved.get("updated"),
+        "linked": link_roles(out),
         "season": season,
         "injury_week": injuries["week"] if injuries else None,
         "rows": out,

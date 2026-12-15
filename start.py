@@ -17,25 +17,26 @@ def main():
         print("Close this window, then:")
         print("1. Find the ZIP file you downloaded.")
         print("2. Right-click it and choose Extract All, then click Extract.")
-        print("3. Open the NEW folder that appears and double-click start.py there.")
+        print("3. Open the NEW folder that appears and double-click start there.")
         pause()
         return
 
     if not os.path.exists(".env"):
         print("First-time setup.")
-        print("You need a free key from https://the-odds-api.com")
+        print("The tool needs a free key from https://the-odds-api.com to pull real odds.")
         print("Sign up there, then copy the key from the email they send.")
+        print("Not ready yet? Just press Enter to skip and try the demo first.")
+        print("(Double-click start again later and it will ask again.)")
         print()
         key = input("Paste your key here and press Enter: ").strip().strip('"').strip("'")
-        if not key:
-            print("No key entered. Run this again when you have it.")
-            pause()
-            return
-        with open(".env", "w") as f:
-            f.write(f"ODDS_API_KEY={key}\n")
+        if key:
+            with open(".env", "w") as f:
+                f.write(f"ODDS_API_KEY={key}\n")
+        else:
+            print("\nSkipping the key. Use 'Demo rows' on the page to look around.")
 
     if not os.path.exists(".installed"):
-        print("Installing the needed packages. This only happens once...")
+        print("\nInstalling the needed packages. This only happens once...")
         result = subprocess.call([sys.executable, "-m", "pip", "install", "-r", "requirements.txt"])
         if result != 0:
             print("\nThe install failed. Check your internet connection and try again.")

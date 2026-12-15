@@ -19,6 +19,36 @@ NEARBY = getattr(config, "NEARBY", {})
 NEARBY_MAX_SHIFT = getattr(config, "NEARBY_MAX_SHIFT", 0.0)
 
 ND = NormalDist()
+
+
+def upcoming_events(events):
+    """Drop games that have already started (they cost credits and give no pregame lines)."""
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    keep = []
+    for e in events:
+        try:
+            start = datetime.fromisoformat(e["commence_time"].replace("Z", "+00:00"))
+        except (KeyError, ValueError):
+            continue
+        if start > now:
+            keep.append(e)
+    return keep
+
+
+def upcoming_events(events):
+    """Drop games that have already started (they cost credits and give no pregame lines)."""
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    keep = []
+    for e in events:
+        try:
+            start = datetime.fromisoformat(e["commence_time"].replace("Z", "+00:00"))
+        except (KeyError, ValueError):
+            continue
+        if start > now:
+            keep.append(e)
+    return keep
 LAST_BOARD = []   # every line at your books from the latest refresh
 
 
@@ -140,7 +170,7 @@ def find_prop_bets():
     global LAST_BOARD
     results = []
     board = []
-    events = get_events(SPORT)[:MAX_GAMES]
+    events = upcoming_events(get_events(SPORT))[:MAX_GAMES]
 
     for game in events:
         data = get_props(SPORT, game["id"], MARKETS)
