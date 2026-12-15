@@ -4,89 +4,65 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hit-rate board</title>
-<style>
-  body { font-family: Arial, sans-serif; background: #111; color: #eee; margin: 24px; color-scheme: dark; }
-  a { color: #8fc1ff; }
-  a.active { color: #fff; font-weight: bold; text-decoration: none; }
-  select, button, input[type=text] { font-size: 16px; padding: 8px 12px; margin: 4px 8px 4px 0;
-    background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; }
-  button { background: #2a7de1; border: 0; color: #fff; cursor: pointer; }
-  button:disabled { background: #555; cursor: wait; }
-  button.mini { font-size: 13px; padding: 5px 10px; background: #333; margin: 0; }
-  table { border-collapse: collapse; width: 100%; margin-top: 12px; }
-  th { background: #222; text-align: left; padding: 8px; cursor: pointer; position: sticky; top: 0; }
-  td { padding: 9px 8px; border-bottom: 1px solid #2a2a2a; }
-  tr:hover td { background: #1b1b1b; }
-  .good { color: #4ade80; font-weight: bold; }
-  .ok { color: #8fe0a8; font-weight: bold; }
-  .warn { color: #e0b050; font-weight: bold; }
-  .bet { font-weight: bold; }
-  .small { color: #999; font-size: 13px; }
-  .muted { color: #999; font-size: 14px; margin: 6px 0; }
-  .note { color: #e0b050; margin: 12px 0; font-size: 14px; }
-  details { background: #1a1a1a; border-radius: 6px; padding: 10px 14px; font-size: 14px; color: #ccc; margin: 12px 0; }
-  summary { cursor: pointer; font-weight: bold; }
-</style>
+<link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <script src="/common.js"></script>
-<h1 id="title">Hit-rate board</h1>
-<div>
-  <a href="/">Back to the main page</a> &nbsp;|&nbsp; Board:
-  <a href="/board?league=nfl" id="tabnfl">NFL</a>
-  <a href="/board?league=nba" id="tabnba">NBA</a>
-</div>
-<div class="note">
-  A research view, not a guarantee. Books set lines knowing the same history, so
-  hit rates often sit near 50%, and a very high one can mean the line just moved.
-  Ten games is a small sample. Confirm the player is active and the price at the
-  sportsbook before betting.
-</div>
-<details>
-  <summary>How the rating works</summary>
-  <div style="margin-top:8px">
-    The score blends the last-10 hit rate (45%), how far the last-10 average sits from
-    the line (35%), and the season hit rate (20%, once there are 6 games), plus a small
-    nudge for the opposing defense and the market's fair price. Strong lean, Lean, and
-    Slight lean are cutoffs on that score. "Check role/news" means the average is far from
-    the line (or, in the NBA, his minutes changed a lot), which usually means something
-    changed, so it isn't rated. "Mixed signals" means the hit rate and the average disagree.
-    The cutoffs are guesses. Judge the ratings by how logged bets do over many weeks.
-    <div id="how-nfl" style="margin-top:8px">
-      NFL limit: the stats data only has a row when a player recorded a stat, so games where
-      he had nothing are left out of the hit rates. That flatters Overs and hurts Unders.
-    </div>
-    <div id="how-nba" style="margin-top:8px">
-      NBA: game logs include every game he played, so a quiet night counts. Minutes (last 5
-      against the season) matter most: a drop weakens an Over, a rise weakens an Under.
-      Opponent defense is the team's per-game total of that stat, not by position, so it is a
-      weak signal. Injuries come from ESPN's public list (unofficial, and it can lag), so
-      check right before tip-off. Teammates out lists rotation players who are out; "played
-      N of this player's last 10" tells you if the situation is new (high) or already in the
-      numbers (low).
-    </div>
+<div class="wrap">
+  <h1 id="title">Hit-rate board</h1>
+  <div class="toolbar" id="tabs"></div>
+  <p class="muted">A research view, not a guarantee. Books set lines knowing the same history, so hit
+    rates often sit near 50%, and a very high one can mean the line just moved. Ten games is a small
+    sample. Confirm the player is active and the price before betting.</p>
+  <details class="panel">
+    <summary>How the rating works</summary>
+    <p class="muted">
+      The score blends the last-10 hit rate (45%), how far the last-10 average sits from the line (35%),
+      and the season hit rate (20%, once there are 6 games), plus a small nudge for the opposing defense
+      and the market's fair price. Strong lean, Lean and Slight lean are cutoffs on that score.
+      "Check role/news" means the average is far from the line (or, in the NBA, his minutes changed a
+      lot), which usually means something changed, so it isn't rated. "Mixed signals" means the hit
+      rate and the average disagree. The cutoffs are guesses. Judge the ratings by how logged bets do
+      over many weeks.
+    </p>
+    <p class="muted" id="how-nfl">NFL limit: the stats data only has a row when a player recorded a stat,
+      so games where he had nothing are left out of the hit rates. That flatters Overs and hurts Unders.</p>
+    <p class="muted" id="how-nba">NBA: game logs include every game he played, so a quiet night counts.
+      Minutes (last 5 against the season) matter most: a drop weakens an Over, a rise weakens an Under.
+      Opponent defense is the team's per-game total of that stat, not by position, so it is a weak signal.
+      Injuries come from ESPN's public list (unofficial, and it can lag), so check right before tip-off.
+      Teammates out lists rotation players who are out.</p>
+  </details>
+  <div class="toolbar">
+    <select id="filter">
+      <option value="all">Show everything</option>
+      <option value="lean">Lean or better</option>
+      <option value="strong">Strong lean only</option>
+    </select>
+    <select id="sortsel">
+      <option value="order">Sort: best rated</option>
+      <option value="start">Sort: starts soonest</option>
+    </select>
+    <input type="text" id="search" placeholder="Search a player">
+    <label class="muted"><input type="checkbox" id="showstarted"> Started games</label>
+    <button id="logpicks">Paper-log the leans ($1 each)</button>
+    <button id="emailpicks" class="ghost">Email these picks</button>
+    <span id="msg" class="muted"></span>
   </div>
-</details>
-<div>
-  <select id="filter">
-    <option value="all">Show everything</option>
-    <option value="lean">Lean or better</option>
-    <option value="strong">Strong lean only</option>
-  </select>
-  <input type="text" id="search" placeholder="Search a player">
-  <label><input type="checkbox" id="showstarted"> Show games already started</label>
-  <button id="logpicks">Paper-log the leans ($1 each)</button>
-  <button id="emailpicks">Email these picks</button>
-  <span id="msg" class="muted"></span>
+  <div id="info" class="muted">Loading... the first time can take up to 30 seconds.</div>
+  <div class="tablebox">
+    <table>
+      <thead><tr>
+        <th>Rating</th><th>Bet</th><th>FanDuel</th><th>Last 10</th>
+        <th class="hide-s">Season</th><th class="hide-s">Watch for</th><th></th>
+      </tr></thead>
+      <tbody id="body"></tbody>
+    </table>
+  </div>
 </div>
-<div id="info" class="muted">Loading... the first time can take up to 30 seconds.</div>
-<table>
-  <thead><tr id="head"></tr></thead>
-  <tbody id="body"></tbody>
-</table>
 
 <script>
-const LABEL_CLASS = { "Strong lean": "good", "Lean": "ok", "Slight lean": "warn", "Check role/news": "warn" };
+function $(id) { return document.getElementById(id); }
 
 let LEAGUE = new URLSearchParams(location.search).get("league");
 if (LEAGUE !== "nba" && LEAGUE !== "nfl") {
@@ -94,54 +70,30 @@ if (LEAGUE !== "nba" && LEAGUE !== "nfl") {
   if (LEAGUE !== "nba" && LEAGUE !== "nfl") LEAGUE = "nfl";
 }
 try { localStorage.setItem("boardLeague", LEAGUE); } catch (e) {}
-document.getElementById("title").textContent = "Hit-rate board (" + LEAGUE.toUpperCase() + ")";
-document.getElementById("tab" + LEAGUE).className = "active";
-document.getElementById("how-nfl").style.display = LEAGUE === "nfl" ? "block" : "none";
-document.getElementById("how-nba").style.display = LEAGUE === "nba" ? "block" : "none";
+$("title").textContent = "Hit-rate board: " + LEAGUE.toUpperCase();
+[["nfl", "NFL"], ["nba", "NBA"]].forEach(function (l) {
+  const a = PF.el("a", "pill" + (l[0] === LEAGUE ? " on" : ""), l[1]);
+  a.href = "/board?league=" + l[0];
+  $("tabs").appendChild(a);
+});
+$("how-nfl").style.display = LEAGUE === "nfl" ? "block" : "none";
+$("how-nba").style.display = LEAGUE === "nba" ? "block" : "none";
 
-function american(d) {
-  if (d >= 2) return "+" + Math.round((d - 1) * 100);
-  return "-" + Math.round(100 / (d - 1));
-}
+let rows = [];
+let loaded = false;
+const openKeys = new Set();
 
-function ordinal(n) {
-  const s = ["th", "st", "nd", "rd"], v = n % 100;
-  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+function key(r) { return r.player + "|" + r.market + "|" + r.line; }
+
+function labelClass(l) {
+  if (l === "Strong lean" || l === "Lean") return "good";
+  if (l === "Slight lean" || l === "Check role/news") return "warn";
+  if (l === "Skip (injury)") return "bad";
+  return "";
 }
 
 function hitsText(h, n) {
   return (n && h != null) ? h + "/" + n + " (" + Math.round(100 * h / n) + "%)" : "-";
-}
-
-function untilText(ms) {
-  const diff = ms - Date.now();
-  if (diff <= 0) return "started";
-  const mins = Math.floor(diff / 60000);
-  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
-  if (d > 0) return "in " + d + "d " + h + "h";
-  if (h > 0) return "in " + h + "h " + m + "m";
-  return "in " + m + "m";
-}
-
-function post(path, data) {
-  return fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data)
-  }).then(function (r) { return r.json(); });
-}
-
-function cell(text, cls) {
-  const td = document.createElement("td");
-  td.textContent = text;
-  if (cls) td.className = cls;
-  return td;
-}
-
-function defText(r) {
-  if (!r.def_rank) return "-";
-  return ordinal(r.def_rank) + " of " + r.def_of + (r.def_note ? ", " + r.def_note : "") +
-    " (1st = allows most)";
 }
 
 function seasonText(r) {
@@ -151,53 +103,26 @@ function seasonText(r) {
   return t;
 }
 
-// [sort key, heading, text, css class or function(row) -> class, only this league (optional)]
-const allCols = [
-  ["order", "Rating", function (r) { return r.label; }, function (r) { return LABEL_CLASS[r.label] || "small"; }],
-  ["score", "Score", function (r) { return r.side === "-" ? "-" : r.score.toFixed(0); }, ""],
-  ["player", "Bet", function (r) {
-    return r.side === "-" ? r.player + " " + r.line + " " + r.market
-      : r.player + " " + r.side + " " + r.line + " " + r.market; }, "bet"],
-  ["price", "FanDuel pays", function (r) { return r.price ? american(r.price) : "-"; }, ""],
-  ["l10", "Last 10", function (r) {
-    return hitsText(r.l10_hits, r.l10_n) + (r.from_last ? " (" + r.from_last + " from last season)" : ""); }, ""],
-  ["season", "Season", seasonText, ""],
-  ["avg10", "Avg last 10", function (r) { return r.avg10 == null ? "-" : r.avg10 + " vs " + r.line; }, ""],
-  ["min_l5", "Minutes (last 5 / season)", function (r) {
-    return r.min_l5 != null ? r.min_l5 + " / " + r.min_season + (r.min_flag ? " (" + r.min_flag + ")" : "") : "-"; },
-    function (r) { return r.min_flag ? "warn" : ""; }, "nba"],
-  ["rest_days", "Rest", function (r) { return r.rest_text || "-"; },
-    function (r) { return r.rest_days === 0 ? "warn" : "small"; }, "nba"],
-  ["def_rank", "Opp. defense", defText, "small"],
-  ["injury", "Injury", function (r) { return r.injury || "none listed"; },
-    function (r) { return r.injury ? "warn" : "small"; }],
-  ["tm", "Teammates out", function (r) { return (r.teammates || []).join("; ") || "none listed"; },
-    function (r) { return (r.teammates || []).length ? "warn" : "small"; }],
-  ["startMs", "Starts", function (r) { return untilText(r.startMs); }, "small"],
-  ["game", "Game", function (r) { return r.game; }, "small"]
-];
-const cols = allCols.filter(function (c) { return !c[4] || c[4] === LEAGUE; });
+function defText(r) {
+  if (!r.def_rank) return "-";
+  return PF.ordinal(r.def_rank) + " of " + r.def_of + (r.def_note ? ", " + r.def_note : "") + " (1st = allows most)";
+}
 
-let rows = [];
-let sortKey = "order";
-let sortDir = -1;
-
-const head = document.getElementById("head");
-cols.forEach(function (c) {
-  const th = document.createElement("th");
-  th.textContent = c[1];
-  th.onclick = function () {
-    if (sortKey === c[0]) { sortDir = -sortDir; } else { sortKey = c[0]; sortDir = -1; }
-    render();
-  };
-  head.appendChild(th);
-});
-head.appendChild(document.createElement("th"));
+function flagsOf(r) {
+  const f = [];
+  if (r.injury) f.push([r.injury, "warn"]);
+  const n = (r.teammates || []).length;
+  if (n) f.push([n + " teammate" + (n > 1 ? "s" : "") + " out", "warn"]);
+  if (r.min_flag) f.push(["minutes " + r.min_flag, "warn"]);
+  if (r.rest_days === 0) f.push(["back-to-back", "warn"]);
+  if (r.from_last) f.push([r.from_last + " from last season", ""]);
+  return f;
+}
 
 function visible() {
-  const f = document.getElementById("filter").value;
-  const q = document.getElementById("search").value.trim().toLowerCase();
-  const started = document.getElementById("showstarted").checked;
+  const f = $("filter").value;
+  const q = $("search").value.trim().toLowerCase();
+  const started = $("showstarted").checked;
   const now = Date.now();
   return rows.filter(function (r) {
     if (!started && r.startMs <= now) return false;
@@ -209,73 +134,120 @@ function visible() {
 }
 
 function logOne(r, stake) {
-  return post("/bets/add", {
-    manual: true,
-    paper: true,
-    league: LEAGUE,
-    game: r.game,
-    commence: r.commence,
-    player: r.player,
-    market: r.market,
-    side: r.side,
-    line: r.line,
-    book: r.book,
-    odds: r.price,
-    stake: stake,
-    rating: r.label,
-    score: r.score
+  return PF.post("/bets/add", {
+    manual: true, paper: true, league: LEAGUE, game: r.game, commence: r.commence,
+    player: r.player, market: r.market, side: r.side, line: r.line, book: r.book,
+    odds: r.price, stake: stake, rating: r.label, score: r.score
   });
 }
 
 function render() {
   const list = visible();
+  const by = $("sortsel").value;
   list.sort(function (a, b) {
-    const x = a[sortKey], y = b[sortKey];
-    if (x == null && y == null) return 0;
-    if (x == null) return 1;
-    if (y == null) return -1;
-    if (x > y) return sortDir;
-    if (x < y) return -sortDir;
-    return 0;
+    if (by === "start") return a.startMs - b.startMs || b.order - a.order;
+    return (b.order || 0) - (a.order || 0);
   });
-  const body = document.getElementById("body");
+  const body = $("body");
   body.innerHTML = "";
+
   list.forEach(function (r) {
-    const tr = document.createElement("tr");
-    cols.forEach(function (c) {
-      const cls = (typeof c[3] === "function") ? c[3](r) : c[3];
-      tr.appendChild(cell(c[2](r), cls));
-    });
-    const td = document.createElement("td");
+    const k = key(r);
+    const tr = PF.el("tr", "row");
+
+    const c1 = PF.el("td");
+    c1.appendChild(PF.el("span", "tag " + labelClass(r.label), r.label));
+    if (r.side !== "-") c1.appendChild(PF.el("div", "sub", "score " + r.score.toFixed(0)));
+    tr.appendChild(c1);
+
+    const c2 = PF.el("td");
+    c2.appendChild(PF.el("div", "bet", r.side === "-" ? r.player + " " + r.line + " " + r.market :
+      r.player + " " + r.side + " " + r.line + " " + r.market));
+    c2.appendChild(PF.el("div", "sub", r.game + " | " + PF.until(r.startMs)));
+    tr.appendChild(c2);
+
+    tr.appendChild(PF.el("td", "bet", r.price ? PF.american(r.price) : "-"));
+
+    const c4 = PF.el("td");
+    c4.appendChild(PF.el("div", "", hitsText(r.l10_hits, r.l10_n)));
+    if (r.avg10 != null) c4.appendChild(PF.el("div", "sub", "avg " + r.avg10 + " vs " + r.line));
+    tr.appendChild(c4);
+
+    tr.appendChild(PF.el("td", "hide-s", hitsText(r.season_hits, r.season_n)));
+
+    const c6 = PF.el("td", "hide-s");
+    const chips = PF.el("div", "chips");
+    const flags = flagsOf(r);
+    flags.slice(0, 3).forEach(function (x) { chips.appendChild(PF.el("span", "tag " + x[1], x[0])); });
+    if (flags.length > 3) chips.appendChild(PF.el("span", "tag", "+" + (flags.length - 3)));
+    c6.appendChild(chips);
+    tr.appendChild(c6);
+
+    const c7 = PF.el("td");
     if (r.side !== "-") {
-      const b = document.createElement("button");
-      b.className = "mini";
-      b.textContent = "Log paper bet";
-      b.onclick = function () {
+      const b = PF.el("button", "sm ghost", "Log");
+      b.onclick = function (e) {
+        e.stopPropagation();
         const a = prompt("Paper stake in dollars:", "1");
         if (a === null) return;
         const stake = parseFloat(a);
         if (!(stake > 0)) return;
         logOne(r, stake).then(function (res) {
-          document.getElementById("msg").textContent = res.ok ? "Logged. See the My bets page." : res.error;
+          $("msg").textContent = res.ok ? "Logged. See the My bets page." : res.error;
         });
       };
-      td.appendChild(b);
+      c7.appendChild(b);
     }
+    tr.appendChild(c7);
+
+    tr.onclick = function () {
+      if (openKeys.has(k)) { openKeys.delete(k); } else { openKeys.add(k); }
+      render();
+    };
+    body.appendChild(tr);
+
+    if (openKeys.has(k)) {
+      const dr = PF.el("tr", "detail");
+      const dd = PF.el("td");
+      dd.colSpan = 7;
+      const mates = (r.teammates || []).join("; ");
+      const pairs = [
+        ["Injury", r.injury || "none listed", !!r.injury],
+        ["Teammates out", mates || "none listed", !!mates]
+      ];
+      if (LEAGUE === "nba") {
+        pairs.push(["Minutes", r.min_l5 != null
+          ? "last 5 games " + r.min_l5 + " vs " + r.min_season + " season average" + (r.min_flag ? " (" + r.min_flag + ")" : "")
+          : "-", !!r.min_flag]);
+        pairs.push(["Rest", r.rest_text || "-", r.rest_days === 0]);
+      }
+      pairs.push(["Opposing defense", defText(r), false]);
+      pairs.push(["Last 10", hitsText(r.l10_hits, r.l10_n) + (r.from_last ? " (" + r.from_last + " from last season)" : "") +
+        (r.avg10 != null ? ", average " + r.avg10 + " vs line " + r.line : ""), false]);
+      pairs.push(["Season", seasonText(r), false]);
+      PF.details(dd, pairs);
+      dr.appendChild(dd);
+      body.appendChild(dr);
+    }
+  });
+
+  if (!list.length && loaded) {
+    const tr = PF.el("tr");
+    const td = PF.el("td", "muted", "Nothing to show with these filters.");
+    td.colSpan = 7;
     tr.appendChild(td);
     body.appendChild(tr);
-  });
+  }
 }
 
-document.getElementById("filter").onchange = render;
-document.getElementById("search").oninput = render;
-document.getElementById("showstarted").onchange = render;
+["filter", "sortsel", "showstarted"].forEach(function (id) { $(id).onchange = render; });
+$("search").oninput = render;
 
-document.getElementById("logpicks").onclick = async function () {
+$("logpicks").onclick = async function () {
   const btn = this;
   const picks = visible().filter(function (r) { return r.label === "Strong lean" || r.label === "Lean"; });
-  if (picks.length === 0) { document.getElementById("msg").textContent = "No leans in the current view."; return; }
-  if (!confirm("Log " + picks.length + " paper bets at $1 each? Check results on the main page will grade them.")) return;
+  if (!picks.length) { $("msg").textContent = "No leans in the current view."; return; }
+  if (!confirm("Log " + picks.length + " paper bets at $1 each? Check results on the My bets page will grade them.")) return;
   btn.disabled = true;
   let ok = 0, skipped = 0;
   for (const r of picks) {
@@ -285,44 +257,37 @@ document.getElementById("logpicks").onclick = async function () {
     } catch (e) { skipped++; }
   }
   btn.disabled = false;
-  document.getElementById("msg").textContent =
-    "Logged " + ok + " paper bets" + (skipped ? " (" + skipped + " skipped, already logged)" : "") + ".";
+  $("msg").textContent = "Logged " + ok + " paper bets" + (skipped ? " (" + skipped + " skipped, already logged)" : "") + ".";
 };
 
-document.getElementById("emailpicks").onclick = function () {
+$("emailpicks").onclick = function () {
   const btn = this;
-  const msg = document.getElementById("msg");
   btn.disabled = true;
-  msg.textContent = "Sending email...";
-  post("/email/picks", { league: LEAGUE })
-    .then(function (res) { msg.textContent = res.ok ? res.message : "Email failed: " + res.error; })
-    .catch(function (e) { msg.textContent = "Email failed: " + e.message; })
+  $("msg").textContent = "Sending email...";
+  PF.post("/email/picks", { league: LEAGUE })
+    .then(function (res) { $("msg").textContent = res.ok ? res.message : "Email failed: " + res.error; })
+    .catch(function (e) { $("msg").textContent = "Email failed: " + e.message; })
     .finally(function () { btn.disabled = false; });
 };
 
 fetch("/boarddata?league=" + LEAGUE)
   .then(function (r) { return r.json(); })
   .then(function (d) {
-    const info = document.getElementById("info");
-    if (d.error) { info.textContent = d.error; return; }
+    if (d.error) { $("info").textContent = d.error; return; }
     rows = d.rows;
+    loaded = true;
     rows.forEach(function (r) {
       const ms = new Date(r.commence).getTime();
       r.startMs = isNaN(ms) ? 9e15 : ms;
-      r.l10 = r.l10_n ? r.l10_hits / r.l10_n : null;
-      r.season = r.season_n ? r.season_hits / r.season_n : null;
-      r.tm = (r.teammates || []).length;
     });
     const inj = LEAGUE === "nfl"
       ? "injury report week " + (d.injury_week || "unavailable")
       : "injuries: " + (d.injury_source ? "ESPN (unofficial)" : "unavailable");
-    info.textContent = "Lines from the refresh at " + d.updated + " | " + rows.length +
-      " lines | " + inj + " | ratings are a simple formula, so judge them by results over several weeks" +
+    $("info").textContent = "Lines from the refresh at " + d.updated + " | " + rows.length + " lines | " + inj +
       ((d.notes && d.notes.length) ? " | " + d.notes.join(" ") : "");
     render();
   })
-  .catch(function (e) { document.getElementById("info").textContent = "Error: " + e.message; });
-
+  .catch(function (e) { $("info").textContent = "Error: " + e.message; });
 setInterval(render, 60000);
 </script>
 </body>

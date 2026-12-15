@@ -38,3 +38,12 @@ tr:hover td{background:#1a1e27}
 .form label{display:block;font-size:13px;color:var(--muted)}
 .form input,.form select{width:100%;margin-top:4px}
 .hidden{display:none}
+.pill{display:inline-block;padding:6px 14px;border-radius:20px;background:#252a36;color:#c6cbd8;text-decoration:none;font-size:14px}
+.pill.on{background:#3b82f6;color:#fff;font-weight:bold}
+tr.row{cursor:pointer}
+tr.detail td{background:#12151b;font-size:14px}
+.line{margin:3px 0}
+.k{color:#8b93a7;display:inline-block;min-width:140px;vertical-align:top}
+.edge{font-size:18px;font-weight:bold}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+@media (max-width:760px){.hide-s{display:none}.wrap{padding:12px 10px 50px}td,th{padding:8px}}

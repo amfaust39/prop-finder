@@ -1,11 +1,34 @@
 const PF = {
   american(d) { return d >= 2 ? "+" + Math.round((d - 1) * 100) : "-" + Math.round(100 / (d - 1)); },
   money(x) { return (x < 0 ? "-$" : "+$") + Math.abs(x).toFixed(2); },
+  signed(x) { return (x > 0 ? "+" : "") + x; },
+  pct(x) { return (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%"; },
+  ordinal(n) {
+    const s = ["th", "st", "nd", "rd"], v = n % 100;
+    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+  },
+  until(ms) {
+    const diff = ms - Date.now();
+    if (diff <= 0) return "started";
+    const mins = Math.floor(diff / 60000);
+    const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+    if (d > 0) return "in " + d + "d " + h + "h";
+    if (h > 0) return "in " + h + "h " + m + "m";
+    return "in " + m + "m";
+  },
   el(tag, cls, text) {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
     if (text != null) e.textContent = text;
     return e;
+  },
+  details(td, pairs) {
+    pairs.forEach(function (p) {
+      const line = PF.el("div", "line");
+      line.appendChild(PF.el("span", "k", p[0]));
+      line.appendChild(PF.el("span", p[2] ? "warn" : "", p[1]));
+      td.appendChild(line);
+    });
   },
   post(path, data) {
     return fetch(path, {
@@ -16,6 +39,9 @@ const PF = {
   },
   bankroll() {
     try { return Number(localStorage.getItem("bankroll")) || 500; } catch (e) { return 500; }
+  },
+  paper() {
+    try { return localStorage.getItem("paperDefault") !== "0"; } catch (e) { return true; }
   },
   refreshCredits() {
     fetch("/credits?league=nba")
@@ -37,7 +63,8 @@ const PF = {
     .pf-nav a.pf-brand{color:#fff;font-weight:bold;font-size:17px;border:0}
     .pf-nav .pf-credits{color:#8fc1ff;font-size:14px}
     .pf-nav label{font-size:14px;color:#8b93a7}
-    .pf-nav input{width:76px;margin:0 0 0 4px;padding:5px 8px;background:#1d212b;color:#e8eaf0;border:1px solid #333a49;border-radius:6px;font:inherit}
+    .pf-nav input[type=number]{width:76px;margin:0 0 0 4px;padding:5px 8px;background:#1d212b;color:#e8eaf0;border:1px solid #333a49;border-radius:6px;font:inherit}
+    .pf-nav input[type=checkbox]{margin:0 4px 0 0}
     .pf-nav button{background:#6b2a2a;color:#fff;border:0;border-radius:6px;padding:6px 12px;font:inherit;font-size:14px;cursor:pointer;margin:0}`;
   document.head.appendChild(style);
 
@@ -67,10 +94,25 @@ const PF = {
   inp.type = "number";
   inp.min = "0";
   inp.value = PF.bankroll();
-  inp.title = "Used for suggested bet sizes. Reload a page to apply a change.";
-  inp.onchange = function () { try { localStorage.setItem("bankroll", inp.value); } catch (e) {} };
+  inp.title = "Used for suggested bet sizes.";
+  inp.oninput = function () {
+    try { localStorage.setItem("bankroll", inp.value); } catch (e) {}
+    window.dispatchEvent(new Event("pf-bankroll"));
+  };
   lab.appendChild(inp);
   nav.appendChild(lab);
+
+  const plab = PF.el("label", "");
+  plab.title = "When ticked, bets you log are marked as paper (pretend money).";
+  const pcb = document.createElement("input");
+  pcb.type = "checkbox";
+  pcb.checked = PF.paper();
+  pcb.onchange = function () {
+    try { localStorage.setItem("paperDefault", pcb.checked ? "1" : "0"); } catch (e) {}
+  };
+  plab.appendChild(pcb);
+  plab.appendChild(document.createTextNode("Paper bets"));
+  nav.appendChild(plab);
 
   const stop = PF.el("button", "", "Stop app");
   stop.onclick = function () {
