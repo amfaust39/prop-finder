@@ -14,3 +14,4 @@ stats_cache.json
 start.bat
 stop.bat
 board_*.json
+email_preview.html
