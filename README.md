@@ -26,9 +26,10 @@ lose. If gambling stops being fun, call 1-800-GAMBLER.
   paper or real
 - "Check results" marks your bets Won, Lost, or Push from box scores
 - Tracks closing line value with `track.py`
-- Hit-rate board (NFL): every FanDuel prop with last-10 and season hit rates,
-  opposing defense rank, injury status, and a simple lean rating. It is a
-  research view, and the ratings are a formula, not a guarantee.
+- - Hit-rate board for NFL and NBA: every FanDuel prop with last-10 and season hit
+  rates, opposing defense rank, injuries, teammates out, and (NBA) minutes and
+  rest, plus a simple lean rating. It is a research view, and the ratings are a
+  formula, not a guarantee. NBA injuries come from ESPN's unofficial public list.
 
 ## Setup (Windows)
 

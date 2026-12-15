@@ -1016,7 +1016,7 @@ document.getElementById("settle").onclick = function () {
   post("/bets/autosettle", {})
     .then(function (res) {
       if (!res.ok) { st.textContent = "Error: " + res.error; return; }
-      st.textContent = res.changed + " bet(s) settled.";
+      st.textContent = res.changed + " bet(s) settled." + (myBets.some(function (b) { return b.status === "pending"; }) ? "" : " Nothing was pending, so there was nothing to check.");
       log.innerHTML = "";
       res.messages.forEach(function (m) { textLine(log, m); });
       log.style.display = res.messages.length ? "block" : "none";

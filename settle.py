@@ -1,11 +1,19 @@
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 import stats_nba
 import stats_nfl
 
+# how long after the scheduled start a game is assumed to be finished
+WAIT_HOURS = {"nba": 3.5, "nfl": 3}
+
 
 class NoRow(Exception):
-    """The game's stats are posted, but this player has no row in them."""
+    """NFL: the game's stats are posted, but this player has no row in them."""
+
+
+class DidNotPlay(Exception):
+    """NBA: the game's stats are posted and he isn't in them, so he didn't play."""
 
 
 def parse_time(s):
@@ -15,6 +23,12 @@ def parse_time(s):
 def local_date(commence):
     """The game's US date. Shifting back 8 hours keeps evening games on their own day."""
     return (parse_time(commence) - timedelta(hours=8)).date()
+
+
+def day_over(day, now):
+    """True once every game on this US date is certainly finished (about 3 AM Eastern the next day)."""
+    end = datetime(day.year, day.month, day.day, tzinfo=timezone.utc) + timedelta(days=1, hours=8)
+    return now >= end
 
 
 def season_label(day):
@@ -29,7 +43,28 @@ def grade(value, line, side):
     return "won" if won else "lost"
 
 
+# ---------- NBA ----------
+
+def nba_league_index(season, cache):
+    """Every player's games for a season from ONE request, pulled fresh once per run."""
+    if season in cache:
+        return cache[season]
+    import hitrate_nba
+    rows, note = hitrate_nba.load_league_log(season, 0)   # 0 hours = always pull a fresh copy
+    if note:
+        cache.setdefault("_notes", set()).add(note)
+    index = defaultdict(list)    # player name -> [(date, row)]
+    teams_on = defaultdict(set)  # date -> teams with posted stats
+    for r in rows:
+        d = hitrate_nba.parse_date(r["GAME_DATE"]).date()
+        index[hitrate_nba.norm(r["PLAYER_NAME"])].append((d, r))
+        teams_on[d].add(r["TEAM_ABBREVIATION"])
+    cache[season] = (index, teams_on)
+    return cache[season]
+
+
 def nba_games(player, season, season_type, cache):
+    """The slow way: one request for one player. Used for playoffs and as a fallback."""
     key = (player, season, season_type)
     if key in cache:
         return cache[key]
@@ -45,11 +80,7 @@ def nba_games(player, season, season_type, cache):
     return cache[key]
 
 
-def nba_value(leg, cache):
-    col = stats_nba.STAT_COLUMNS.get(leg["market"])
-    if col is None:
-        raise ValueError(f"no stat mapping for '{leg['market']}'")
-    day = local_date(leg["commence"])
+def nba_value_by_player(leg, col, day, cache):
     season = season_label(day)
     for season_type in ("Regular Season", "Playoffs"):
         games = nba_games(leg["player"], season, season_type, cache)
@@ -60,6 +91,33 @@ def nba_value(leg, cache):
                 return float(g[col])
     return None
 
+
+def nba_value(leg, cache):
+    col = stats_nba.STAT_COLUMNS.get(leg["market"])
+    if col is None:
+        raise ValueError(f"no stat mapping for '{leg['market']}'")
+    day = local_date(leg["commence"])
+
+    if day.month in (4, 5, 6):   # may be playoffs, which the league-wide log doesn't include
+        return nba_value_by_player(leg, col, day, cache)
+    try:
+        index, teams_on = nba_league_index(season_label(day), cache)
+    except Exception:
+        return nba_value_by_player(leg, col, day, cache)
+
+    import hitrate_nba
+    games = index.get(hitrate_nba.norm(leg["player"]))
+    if not games:
+        raise ValueError(f"could not match the name '{leg['player']}' to an NBA player")
+    for d, r in games:
+        if d == day:
+            return float(r[col])
+    if day in teams_on and day_over(day, datetime.now(timezone.utc)):
+        raise DidNotPlay()   # that day's games are posted, and he isn't in them
+    return None
+
+
+# ---------- NFL ----------
 
 def nfl_value(leg, rows_cache):
     col = stats_nfl.STAT_COLUMNS.get(leg["market"])
@@ -98,6 +156,8 @@ def nfl_value(leg, rows_cache):
     return float(row[col])
 
 
+# ---------- grading ----------
+
 def settle_leg(leg, now, caches):
     """Look up one bet or parlay leg. Returns (status or None, actual or None, message)."""
     label = f"{leg['player']} {leg['side']} {leg['line']} {leg['market']}"
@@ -105,7 +165,8 @@ def settle_leg(leg, now, caches):
         start = parse_time(leg["commence"])
     except Exception:
         return None, None, f"{label}: no game time saved, so mark it by hand."
-    if now < start + timedelta(hours=3):
+    wait = timedelta(hours=WAIT_HOURS.get(leg["league"], 3))
+    if now < start + wait:
         return None, None, f"{label}: the game hasn't finished yet."
 
     try:
@@ -115,6 +176,10 @@ def settle_leg(leg, now, caches):
             value = nfl_value(leg, caches["nfl"])
         else:
             raise ValueError("unknown league")
+    except DidNotPlay:
+        return "push", None, (
+            f"{label}: he didn't play in that game, so the bet is void (counted as a push)."
+        )
     except NoRow:
         return None, None, (
             f"{label}: the game's stats are posted but he has no row. Either he didn't play "
@@ -126,8 +191,7 @@ def settle_leg(leg, now, caches):
 
     if value is None:
         if leg["league"] == "nba" and now - start > timedelta(hours=36):
-            msg = (f"{label}: no game found. If the player didn't play, sportsbooks usually "
-                   "void the bet, so mark it Push. Otherwise check the player name and game date.")
+            msg = (f"{label}: no game found. Check the player name and game date.")
         else:
             msg = f"{label}: the result isn't posted yet. Try again later."
         return None, None, msg
@@ -193,4 +257,6 @@ def settle_pending(bets):
             b["actual"] = actual
             changed += 1
 
+    for note in caches["nba"].get("_notes", ()):
+        messages.append(note)
     return changed, messages
