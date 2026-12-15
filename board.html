@@ -7,6 +7,7 @@
 <style>
   body { font-family: Arial, sans-serif; background: #111; color: #eee; margin: 24px; color-scheme: dark; }
   a { color: #8fc1ff; }
+  a.active { color: #fff; font-weight: bold; text-decoration: none; }
   select, button, input[type=text] { font-size: 16px; padding: 8px 12px; margin: 4px 8px 4px 0;
     background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; }
   button { background: #2a7de1; border: 0; color: #fff; cursor: pointer; }
@@ -28,8 +29,12 @@
 </style>
 </head>
 <body>
-<h1>Hit-rate board (NFL)</h1>
-<div><a href="/">Back to the main page</a></div>
+<h1 id="title">Hit-rate board</h1>
+<div>
+  <a href="/">Back to the main page</a> &nbsp;|&nbsp; Board:
+  <a href="/board?league=nfl" id="tabnfl">NFL</a>
+  <a href="/board?league=nba" id="tabnba">NBA</a>
+</div>
 <div class="note">
   A research view, not a guarantee. Books set lines knowing the same history, so
   hit rates often sit near 50%, and a very high one can mean the line just moved.
@@ -42,14 +47,23 @@
     The score blends the last-10 hit rate (45%), how far the last-10 average sits from
     the line (35%), and the season hit rate (20%, once there are 6 games), plus a small
     nudge for the opposing defense and the market's fair price. Strong lean, Lean, and
-    Slight lean are cutoffs on that score. "Check role/news" means the average is more
-    than 35% away from the line, which usually means something changed (role, quarterback,
-    injury), so it isn't rated. "Mixed signals" means the hit rate and the average disagree.
+    Slight lean are cutoffs on that score. "Check role/news" means the average is far from
+    the line (or, in the NBA, his minutes changed a lot), which usually means something
+    changed, so it isn't rated. "Mixed signals" means the hit rate and the average disagree.
     The cutoffs are guesses. Judge the ratings by how logged bets do over many weeks.
-    <br><br>
-    Limit: the stats data only has a row when a player recorded a stat, so games where he
-    had nothing are left out of the hit rates. That flatters Overs and hurts Unders. The
-    Season column shows how many team games he has no stats in.
+    <div id="how-nfl" style="margin-top:8px">
+      NFL limit: the stats data only has a row when a player recorded a stat, so games where
+      he had nothing are left out of the hit rates. That flatters Overs and hurts Unders.
+    </div>
+    <div id="how-nba" style="margin-top:8px">
+      NBA: game logs include every game he played, so a quiet night counts. Minutes (last 5
+      against the season) matter most: a drop weakens an Over, a rise weakens an Under.
+      Opponent defense is the team's per-game total of that stat, not by position, so it is a
+      weak signal. Injuries come from ESPN's public list (unofficial, and it can lag), so
+      check right before tip-off. Teammates out lists rotation players who are out; "played
+      N of this player's last 10" tells you if the situation is new (high) or already in the
+      numbers (low).
+    </div>
   </div>
 </details>
 <div>
@@ -72,6 +86,17 @@
 
 <script>
 const LABEL_CLASS = { "Strong lean": "good", "Lean": "ok", "Slight lean": "warn", "Check role/news": "warn" };
+
+let LEAGUE = new URLSearchParams(location.search).get("league");
+if (LEAGUE !== "nba" && LEAGUE !== "nfl") {
+  try { LEAGUE = localStorage.getItem("boardLeague"); } catch (e) {}
+  if (LEAGUE !== "nba" && LEAGUE !== "nfl") LEAGUE = "nfl";
+}
+try { localStorage.setItem("boardLeague", LEAGUE); } catch (e) {}
+document.getElementById("title").textContent = "Hit-rate board (" + LEAGUE.toUpperCase() + ")";
+document.getElementById("tab" + LEAGUE).className = "active";
+document.getElementById("how-nfl").style.display = LEAGUE === "nfl" ? "block" : "none";
+document.getElementById("how-nba").style.display = LEAGUE === "nba" ? "block" : "none";
 
 function american(d) {
   if (d >= 2) return "+" + Math.round((d - 1) * 100);
@@ -112,8 +137,21 @@ function cell(text, cls) {
   return td;
 }
 
-// [sort key, heading, text, css class or function(row) -> class]
-const cols = [
+function defText(r) {
+  if (!r.def_rank) return "-";
+  return ordinal(r.def_rank) + " of " + r.def_of + (r.def_note ? ", " + r.def_note : "") +
+    " (1st = allows most)";
+}
+
+function seasonText(r) {
+  let t = hitsText(r.season_hits, r.season_n);
+  if (LEAGUE === "nfl" && r.no_stat_games) t += ", no stats in " + r.no_stat_games + " team games";
+  if (LEAGUE === "nba" && r.missed_games) t += ", missed " + r.missed_games + " team games";
+  return t;
+}
+
+// [sort key, heading, text, css class or function(row) -> class, only this league (optional)]
+const allCols = [
   ["order", "Rating", function (r) { return r.label; }, function (r) { return LABEL_CLASS[r.label] || "small"; }],
   ["score", "Score", function (r) { return r.side === "-" ? "-" : r.score.toFixed(0); }, ""],
   ["player", "Bet", function (r) {
@@ -122,12 +160,14 @@ const cols = [
   ["price", "FanDuel pays", function (r) { return r.price ? american(r.price) : "-"; }, ""],
   ["l10", "Last 10", function (r) {
     return hitsText(r.l10_hits, r.l10_n) + (r.from_last ? " (" + r.from_last + " from last season)" : ""); }, ""],
-  ["season", "Season", function (r) {
-    return hitsText(r.season_hits, r.season_n) +
-      (r.no_stat_games ? ", no stats in " + r.no_stat_games + " team games" : ""); }, ""],
+  ["season", "Season", seasonText, ""],
   ["avg10", "Avg last 10", function (r) { return r.avg10 == null ? "-" : r.avg10 + " vs " + r.line; }, ""],
-  ["def_rank", "Opp. defense", function (r) {
-    return r.def_rank ? ordinal(r.def_rank) + " of " + r.def_of + " (1st = allows most)" : "-"; }, "small"],
+  ["min_l5", "Minutes (last 5 / season)", function (r) {
+    return r.min_l5 != null ? r.min_l5 + " / " + r.min_season + (r.min_flag ? " (" + r.min_flag + ")" : "") : "-"; },
+    function (r) { return r.min_flag ? "warn" : ""; }, "nba"],
+  ["rest_days", "Rest", function (r) { return r.rest_text || "-"; },
+    function (r) { return r.rest_days === 0 ? "warn" : "small"; }, "nba"],
+  ["def_rank", "Opp. defense", defText, "small"],
   ["injury", "Injury", function (r) { return r.injury || "none listed"; },
     function (r) { return r.injury ? "warn" : "small"; }],
   ["tm", "Teammates out", function (r) { return (r.teammates || []).join("; ") || "none listed"; },
@@ -135,6 +175,7 @@ const cols = [
   ["startMs", "Starts", function (r) { return untilText(r.startMs); }, "small"],
   ["game", "Game", function (r) { return r.game; }, "small"]
 ];
+const cols = allCols.filter(function (c) { return !c[4] || c[4] === LEAGUE; });
 
 let rows = [];
 let sortKey = "order";
@@ -170,7 +211,7 @@ function logOne(r, stake) {
   return post("/bets/add", {
     manual: true,
     paper: true,
-    league: "nfl",
+    league: LEAGUE,
     game: r.game,
     commence: r.commence,
     player: r.player,
@@ -252,13 +293,13 @@ document.getElementById("emailpicks").onclick = function () {
   const msg = document.getElementById("msg");
   btn.disabled = true;
   msg.textContent = "Sending email...";
-  post("/email/picks", {})
+  post("/email/picks", { league: LEAGUE })
     .then(function (res) { msg.textContent = res.ok ? res.message : "Email failed: " + res.error; })
     .catch(function (e) { msg.textContent = "Email failed: " + e.message; })
     .finally(function () { btn.disabled = false; });
 };
 
-fetch("/boarddata?league=nfl")
+fetch("/boarddata?league=" + LEAGUE)
   .then(function (r) { return r.json(); })
   .then(function (d) {
     const info = document.getElementById("info");
@@ -271,9 +312,12 @@ fetch("/boarddata?league=nfl")
       r.season = r.season_n ? r.season_hits / r.season_n : null;
       r.tm = (r.teammates || []).length;
     });
+    const inj = LEAGUE === "nfl"
+      ? "injury report week " + (d.injury_week || "unavailable")
+      : "injuries: " + (d.injury_source ? "ESPN (unofficial)" : "unavailable");
     info.textContent = "Lines from the refresh at " + d.updated + " | " + rows.length +
-      " lines | injury report week " + (d.injury_week || "unavailable") +
-      " | ratings are a simple formula, so judge them by results over several weeks";
+      " lines | " + inj + " | ratings are a simple formula, so judge them by results over several weeks" +
+      ((d.notes && d.notes.length) ? " | " + d.notes.join(" ") : "");
     render();
   })
   .catch(function (e) { document.getElementById("info").textContent = "Error: " + e.message; });

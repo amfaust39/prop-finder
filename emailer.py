@@ -188,6 +188,7 @@ def pick_card(r):
     if r.get("no_stat_games"):
         notes.append(("#6b7280", f"No stats recorded in {r['no_stat_games']} of his team's games "
                                  "(the hit rates leave those games out)."))
+    notes += [("#6b7280", r[k]) for k in ("min_note", "rest_note") if r.get(k)]
     notes_html = "".join(
         f'<div style="font-size:12px;color:{c};margin-top:3px;">{esc(t)}</div>' for c, t in notes)
 
@@ -399,9 +400,9 @@ def send_results(bets):
 def run(kind):
     """Called by the web app. Returns {"ok": ..., "message" or "error": ...}."""
     try:
-        if kind == "picks":
+        if kind.startswith("picks"):
             import hitrate
-            return send_picks(hitrate.build_board("nfl"))
+            return send_picks(hitrate.build_board(kind.split(":")[1] if ":" in kind else "nfl"))
         bets = []
         if os.path.exists(BETS_FILE):
             with open(BETS_FILE) as f:

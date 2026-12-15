@@ -526,7 +526,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/bets/autosettle":
             self.send_json(auto_settle())
         elif path == "/email/picks":
-            self.send_json(emailer.run("picks"))
+            self.send_json(emailer.run("picks:" + str(data.get("league", "nfl"))))
         elif path == "/email/results":
             self.send_json(emailer.run("results"))
         elif path == "/shutdown":

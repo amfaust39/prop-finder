@@ -143,6 +143,9 @@ def injury_text(injury):
 
 
 def build_board(league):
+    if league == "nba":
+        import hitrate_nba
+        return hitrate_nba.build_board()
     if league != "nfl":
         return {"error": "The hit-rate board is built for NFL so far. NBA is next."}
     path = f"board_{league}.json"
