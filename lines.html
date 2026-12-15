@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game lines</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #111; color: #eee; margin: 24px; color-scheme: dark; }
+  a { color: #8fc1ff; }
+  a.active { color: #fff; font-weight: bold; text-decoration: none; }
+  select, button, input.num { font-size: 16px; padding: 8px 12px; margin: 4px 8px 4px 0;
+    background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; }
+  input.num { width: 90px; }
+  button { background: #2a7de1; border: 0; color: #fff; cursor: pointer; }
+  button:disabled { background: #555; cursor: wait; }
+  button.mini { font-size: 13px; padding: 5px 10px; background: #333; margin: 0; }
+  table { border-collapse: collapse; width: 100%; margin-top: 12px; }
+  th { background: #222; text-align: left; padding: 8px; cursor: pointer; position: sticky; top: 0; }
+  td { padding: 9px 8px; border-bottom: 1px solid #2a2a2a; }
+  tr:hover td { background: #1b1b1b; }
+  .good { color: #4ade80; font-weight: bold; font-size: 17px; }
+  .warn { color: #e0b050; font-weight: bold; }
+  .stake { color: #7cc4ff; font-weight: bold; font-size: 17px; }
+  .bet { font-weight: bold; }
+  .small { color: #999; font-size: 13px; }
+  .muted { color: #999; font-size: 14px; margin: 6px 0; }
+  .meter { color: #8fc1ff; font-size: 14px; margin: 8px 0; }
+  .note { color: #e0b050; margin: 12px 0; font-size: 14px; }
+  details { background: #1a1a1a; border-radius: 6px; padding: 10px 14px; font-size: 14px; color: #ccc; margin: 12px 0; }
+  summary { cursor: pointer; font-weight: bold; }
+</style>
+</head>
+<body>
+<h1 id="title">Game lines</h1>
+<div>
+  <a href="/">Back to the main page</a> &nbsp;|&nbsp; <a href="/board">Props board</a> &nbsp;|&nbsp; Sport:
+  <a href="/lines?league=ncaab" id="tabncaab">College basketball</a>
+  <a href="/lines?league=nba" id="tabnba">NBA</a>
+  <a href="/lines?league=nfl" id="tabnfl">NFL</a>
+</div>
+<div class="note">
+  Leads to check, not sure things. Lines move fast, and Pinnacle usually moves first, so a
+  flagged price can be gone by the time you look. Confirm the price in the FanDuel app before
+  betting. The other books are used only as price references, never as places to bet.
+</div>
+<details>
+  <summary>How it works</summary>
+  <div style="margin-top:8px">
+    Every sportsbook the odds service returns is checked against FanDuel. Each book's two
+    prices on a market include a fee, which is removed (the power method, which puts more of the
+    fee on longshots) to get that book's fair chance. If a book is on a different number
+    (say +7.5 vs +6.5), a bell-curve model of results adjusts its chance onto FanDuel's number.
+    That is an approximation, and differences over about a point are skipped. NFL spreads are
+    compared only on identical numbers, since 3 and 7 are key numbers. The market's fair chance
+    is the median of the other books (needs at least 5). When Pinnacle also quotes the game, the
+    edge shown is the smaller of the two, so a price has to beat both. With no Pinnacle line, the
+    consensus alone is used and it needs +3%. Many books copy each other, so 20 books at the
+    same number are not 20 independent opinions. Moneylines above 6x are skipped, edges above
+    +10% are dropped as likely bad data, and so is any market where both sides look good.
+  </div>
+</details>
+<div>
+  <button id="refresh">Refresh lines</button>
+  <select id="marketfilter">
+    <option value="all">All bet types</option>
+    <option value="spread">Spreads</option>
+    <option value="total">Totals</option>
+    <option value="moneyline">Moneylines</option>
+  </select>
+  Bankroll $ <input id="bankroll" class="num" type="number" value="500" min="0">
+  <label><input type="checkbox" id="paper" checked> Log as paper bets</label>
+  <label><input type="checkbox" id="onlyboth"> Only prices Pinnacle and the other books both back</label>
+  <label><input type="checkbox" id="showsmall"> Show smaller edges</label>
+  <label><input type="checkbox" id="showstarted"> Show games already started</label>
+  <span id="msg" class="muted"></span>
+</div>
+<div class="meter" id="meter"></div>
+<div id="info" class="muted">Loading...</div>
+<details id="booksbox">
+  <summary id="booksummary">Books checked</summary>
+  <div id="bookslist" style="margin-top:8px"></div>
+</details>
+<table>
+  <thead><tr id="head"></tr></thead>
+  <tbody id="body"></tbody>
+</table>
+
+<script>
+const COST = __COST__;
+const KELLY_FRACTION = 0.25;
+const MAX_STAKE_PCT = 0.02;
+const LEAGUES = ["ncaab", "nba", "nfl"];
+const NAMES = { ncaab: "College basketball", nba: "NBA", nfl: "NFL" };
+
+let LEAGUE = new URLSearchParams(location.search).get("league");
+if (LEAGUES.indexOf(LEAGUE) === -1) {
+  try { LEAGUE = localStorage.getItem("linesLeague"); } catch (e) {}
+  if (LEAGUES.indexOf(LEAGUE) === -1) LEAGUE = "ncaab";
+}
+try { localStorage.setItem("linesLeague", LEAGUE); } catch (e) {}
+document.getElementById("title").textContent = "Game lines: " + NAMES[LEAGUE];
+document.getElementById("tab" + LEAGUE).className = "active";
+
+function american(d) {
+  if (d >= 2) return "+" + Math.round((d - 1) * 100);
+  return "-" + Math.round(100 / (d - 1));
+}
+
+function signed(x) { return (x > 0 ? "+" : "") + x; }
+
+function pct(x) { return (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%"; }
+
+function untilText(ms) {
+  const diff = ms - Date.now();
+  if (diff <= 0) return "started";
+  const mins = Math.floor(diff / 60000);
+  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+  if (d > 0) return "in " + d + "d " + h + "h";
+  if (h > 0) return "in " + h + "h " + m + "m";
+  return "in " + m + "m";
+}
+
+function post(path, data) {
+  return fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data)
+  }).then(function (r) { return r.json(); });
+}
+
+function cell(text, cls) {
+  const td = document.createElement("td");
+  td.textContent = text;
+  if (cls) td.className = cls;
+  return td;
+}
+
+function checkedText(r) {
+  if (r.source === "both") {
+    return "Pinnacle " + pct(r.ev_pin) + " | " + r.n_cons + " other books " + pct(r.ev_cons);
+  }
+  if (r.source === "pinnacle") return "Pinnacle " + pct(r.ev_pin) + " (too few other books to confirm)";
+  return r.n_cons + " books " + pct(r.ev_cons) + " (no Pinnacle line)";
+}
+
+function numbersText(r) {
+  if (r.market === "moneyline") return "-";
+  const parts = [];
+  if (r.pin_line != null && r.pin_line !== r.line) {
+    const a = r.market === "spread" ? signed(r.line) : r.line;
+    const b = r.market === "spread" ? signed(r.pin_line) : r.pin_line;
+    parts.push("FanDuel " + a + " vs Pinnacle " + b);
+  }
+  if (r.n_shift) parts.push(r.n_shift + " book(s) on a different number, adjusted by a model");
+  return parts.length ? parts.join("; ") : "Same number";
+}
+
+// [sort key, heading, text, css class or function(row) -> class]
+const cols = [
+  ["ev", "Expected profit per $100", function (r) {
+    return "+$" + (r.ev * 100).toFixed(2) + (r.watch ? " (small edge)" : ""); },
+    function (r) { return r.watch ? "warn" : "good"; }],
+  ["stake", "Suggested bet", function (r) { return "$" + r.stake.toFixed(2); }, "stake"],
+  ["pick", "Bet", function (r) { return r.pick; }, "bet"],
+  ["market", "Type", function (r) { return r.market; }, "small"],
+  ["odds", "FanDuel pays", function (r) { return american(r.odds) + " (" + r.odds.toFixed(2) + ")"; }, ""],
+  ["n_cons", "Checked against", checkedText,
+    function (r) { return r.source === "both" ? "small" : "warn"; }],
+  ["fair_prob", "Real chance", function (r) {
+    return (r.fair_prob * 100).toFixed(1) + "% (price needs " + (100 / r.odds).toFixed(1) + "%)"; }, ""],
+  ["n_shift", "Numbers", numbersText,
+    function (r) { return numbersText(r) === "Same number" ? "small" : "warn"; }],
+  ["startMs", "Starts", function (r) { return untilText(r.startMs); }, "small"],
+  ["game", "Game", function (r) { return r.game; }, "small"]
+];
+
+let rows = [];
+let loaded = false;
+let sortKey = "ev";
+let sortDir = -1;
+
+const bankrollInput = document.getElementById("bankroll");
+const paperBox = document.getElementById("paper");
+const msg = document.getElementById("msg");
+try {
+  const saved = localStorage.getItem("bankroll");
+  if (saved) bankrollInput.value = saved;
+} catch (e) {}
+
+const head = document.getElementById("head");
+cols.forEach(function (c) {
+  const th = document.createElement("th");
+  th.textContent = c[1];
+  th.onclick = function () {
+    if (sortKey === c[0]) { sortDir = -sortDir; } else { sortKey = c[0]; sortDir = -1; }
+    render();
+  };
+  head.appendChild(th);
+});
+head.appendChild(document.createElement("th"));
+
+function computeStakes() {
+  const bankroll = Number(bankrollInput.value) || 0;
+  rows.forEach(function (r) {
+    const full = (r.fair_prob * r.odds - 1) / (r.odds - 1);
+    r.stake = Math.max(Math.min(full * KELLY_FRACTION, MAX_STAKE_PCT), 0) * bankroll;
+    const ms = new Date(r.commence).getTime();
+    r.startMs = isNaN(ms) ? 9e15 : ms;
+  });
+}
+
+bankrollInput.oninput = function () {
+  try { localStorage.setItem("bankroll", bankrollInput.value); } catch (e) {}
+  computeStakes();
+  render();
+};
+
+function visible() {
+  const mf = document.getElementById("marketfilter").value;
+  const both = document.getElementById("onlyboth").checked;
+  const small = document.getElementById("showsmall").checked;
+  const started = document.getElementById("showstarted").checked;
+  const now = Date.now();
+  return rows.filter(function (r) {
+    if (r.watch && !small) return false;
+    if (!started && r.startMs <= now) return false;
+    if (mf !== "all" && r.market !== mf) return false;
+    if (both && r.source !== "both") return false;
+    return true;
+  });
+}
+
+function logOne(r) {
+  const a = prompt("Stake in dollars:", r.stake.toFixed(2));
+  if (a === null) return;
+  const stake = parseFloat(a);
+  if (!(stake > 0)) { alert("Enter a stake above 0."); return; }
+  post("/lines/log", {
+    league: LEAGUE, game: r.game, event_id: r.event_id, commence: r.commence,
+    pick: r.pick, selection: r.selection, market: r.market, line: r.line,
+    odds: r.odds, fair_prob: r.fair_prob, ev: r.ev, stake: stake, paper: paperBox.checked
+  }).then(function (res) {
+    msg.textContent = res.ok ? "Logged. See My bets on the main page." : res.error;
+  });
+}
+
+function render() {
+  const list = visible();
+  list.sort(function (a, b) {
+    const x = a[sortKey], y = b[sortKey];
+    if (x == null && y == null) return 0;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    if (x > y) return sortDir;
+    if (x < y) return -sortDir;
+    return 0;
+  });
+  const body = document.getElementById("body");
+  body.innerHTML = "";
+  list.forEach(function (r) {
+    const tr = document.createElement("tr");
+    cols.forEach(function (c) {
+      const cls = (typeof c[3] === "function") ? c[3](r) : c[3];
+      tr.appendChild(cell(c[2](r), cls));
+    });
+    const td = document.createElement("td");
+    const b = document.createElement("button");
+    b.className = "mini";
+    b.textContent = "Log bet";
+    b.onclick = function () { logOne(r); };
+    td.appendChild(b);
+    tr.appendChild(td);
+    body.appendChild(tr);
+  });
+  if (list.length === 0 && loaded) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = cols.length + 1;
+    td.className = "muted";
+    td.textContent = "Nothing flagged right now. That is normal: most FanDuel prices are close " +
+      "to the market's. Try the smaller-edges box, or refresh again closer to game time.";
+    tr.appendChild(td);
+    body.appendChild(tr);
+  }
+}
+
+["marketfilter", "onlyboth", "showsmall", "showstarted"].forEach(function (id) {
+  document.getElementById(id).onchange = render;
+});
+
+function apply(d) {
+  const info = document.getElementById("info");
+  if (d.error) { info.textContent = d.error; return; }
+  rows = d.rows;
+  loaded = true;
+  computeStakes();
+  info.textContent = "Lines from the refresh at " + d.updated + " | " + d.games +
+    " upcoming games | " + d.compared + " FanDuel prices compared | " +
+    rows.length + " flagged (including smaller edges) | credits used by that refresh: " +
+    (d.cost == null ? "unknown" : d.cost);
+  const books = d.books || [];
+  document.getElementById("booksummary").textContent = "Books checked (" + books.length + ")";
+  document.getElementById("bookslist").textContent = books.join(", ");
+  render();
+}
+
+function loadMeter() {
+  fetch("/credits?league=nba")
+    .then(function (r) { return r.json(); })
+    .then(function (c) {
+      document.getElementById("meter").textContent = "Odds credits left: " +
+        (c.remaining === null ? "unknown until your next refresh" : c.remaining) +
+        (c.checked ? " (as of " + c.checked + ")" : "") +
+        "   |   A refresh costs about " + COST + " credits";
+    });
+}
+
+const refreshBtn = document.getElementById("refresh");
+refreshBtn.onclick = function () {
+  if (!confirm("A refresh costs about " + COST + " credits (one request for the whole slate). Continue?")) return;
+  refreshBtn.disabled = true;
+  msg.textContent = "Working...";
+  post("/lines/refresh", { league: LEAGUE })
+    .then(function (d) { msg.textContent = d.error ? d.error : ""; apply(d); loadMeter(); })
+    .catch(function (e) { msg.textContent = "Error: " + e.message; })
+    .finally(function () { refreshBtn.disabled = false; });
+};
+
+fetch("/linesdata?league=" + LEAGUE)
+  .then(function (r) { return r.json(); })
+  .then(apply)
+  .catch(function (e) { document.getElementById("info").textContent = "Error: " + e.message; });
+loadMeter();
+setInterval(render, 60000);
+</script>
+</body>
+</html>

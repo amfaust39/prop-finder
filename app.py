@@ -11,6 +11,7 @@ from urllib.parse import urlparse, parse_qs
 
 import config
 import emailer
+import gamelines
 import props_explore
 import props_finder
 from config import LEAGUES
@@ -380,7 +381,7 @@ def auto_settle():
     try:
         import settle
         bets = load_bets()
-        changed, messages = settle.settle_pending(bets)
+        changed, messages = gamelines.settle_all(bets)
         save_bets(bets)
         return {"ok": True, "changed": changed, "messages": messages}
     except Exception as e:
@@ -471,6 +472,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(hitrate.build_board(league))
             except Exception as e:
                 self.send_json({"error": str(e)})
+        elif url.path == "/lines":
+            self.send(200, gamelines.read_page(), "text/html; charset=utf-8")
+        elif url.path == "/linesdata":
+            self.send_json(gamelines.load_saved(query.get("league", ["ncaab"])[0]))
         elif url.path == "/settings":
             self.send_json({"my_books": list(getattr(config, "MY_BOOKS", []))})
         elif url.path == "/data":
@@ -529,6 +534,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(emailer.run("picks:" + str(data.get("league", "nfl"))))
         elif path == "/email/results":
             self.send_json(emailer.run("results"))
+        elif path == "/lines/refresh":
+            self.send_json(gamelines.refresh(data.get("league", "ncaab")))
+        elif path == "/lines/log":
+            self.send_json(gamelines.log_bet(data))
         elif path == "/shutdown":
             self.send_json({"ok": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()

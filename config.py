@@ -37,3 +37,7 @@ NEARBY = {
     "player_reception_yds": 0.75,
 }
 NEARBY_MAX_SHIFT = 0.08   # only use lines within this share of that spread (smaller = safer)
+# Game lines: which regions of sportsbooks to compare FanDuel against.
+# Each region costs 3 credits per refresh. "us,eu" covers the US books plus Pinnacle and many
+# European books. Add "us2" and "uk" for even more books (3 more credits each).
+LINES_REGIONS = "us,eu"

@@ -16,3 +16,4 @@ stop.bat
 board_*.json
 email_preview.html
 nba_logs_*.json
+lines_*.json
