@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My bets</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<script src="/common.js"></script>
+<div class="wrap">
+  <h1>My bets</h1>
+  <div class="toolbar">
+    <select id="filter">
+      <option value="all">All bets</option>
+      <option value="paper">Paper bets only</option>
+      <option value="real">Real bets only</option>
+    </select>
+    <button id="settle">Check results</button>
+    <button id="email" class="ghost">Email my results</button>
+    <span id="status" class="muted"></span>
+  </div>
+  <div id="log" class="panel hidden"></div>
+  <div id="cards" class="cards"></div>
+  <div id="notes" class="muted"></div>
+  <div id="rating"></div>
+  <h2>Waiting on results</h2>
+  <div id="pending"></div>
+  <h2>Settled</h2>
+  <div id="settled"></div>
+
+  <details class="panel" id="manual">
+    <summary>Add a bet I placed myself</summary>
+    <div class="form">
+      <label>Sport
+        <select id="m_league"><option value="nba">NBA</option><option value="nfl">NFL</option></select>
+      </label>
+      <label>Player <input id="m_player" type="text" placeholder="Jalen Brunson"></label>
+      <label>Prop <select id="m_market"></select></label>
+      <label>Side <select id="m_side"><option>Over</option><option>Under</option></select></label>
+      <label>Line <input id="m_line" type="number" step="0.5" placeholder="25.5"></label>
+      <label>Sportsbook <input id="m_book" type="text" value="FanDuel"></label>
+      <label>Odds (American) <input id="m_odds" type="text" placeholder="-110 or +134"></label>
+      <label>Stake in dollars <input id="m_stake" type="number" step="0.01" min="0"></label>
+      <label>Game date <input id="m_date" type="date"></label>
+      <label>Game (needed for NFL) <input id="m_game" type="text" placeholder="Kansas City Chiefs @ Cincinnati Bengals"></label>
+    </div>
+    <div class="toolbar">
+      <label class="muted"><input type="checkbox" id="m_real" checked> Real bet (untick for a paper bet)</label>
+      <button id="m_add">Add bet</button>
+      <span id="m_msg" class="muted"></span>
+    </div>
+  </details>
+</div>
+
+<script>
+const NICE = { pass_yds: "passing yards", rush_yds: "rushing yards", reception_yds: "receiving yards",
+  receptions: "receptions", pass_tds: "passing TDs", points: "points", rebounds: "rebounds", assists: "assists" };
+const ORDER = ["Strong lean", "Lean", "Slight lean", "No bet", "Mixed signals", "Check role/news", "Few games"];
+let myBets = [];
+
+function $(id) { return document.getElementById(id); }
+function nice(m) { return NICE[m] || String(m || "").replace(/_/g, " "); }
+
+function profitOf(b) {
+  if (b.status === "won") return b.stake * (b.odds - 1);
+  if (b.status === "lost") return -b.stake;
+  return 0;
+}
+
+function betName(b) {
+  if (b.type === "parlay") return "Parlay (" + b.legs.length + " legs)";
+  if (b.type === "game") return b.player;
+  return b.player + " " + b.side + " " + b.line + " " + nice(b.market);
+}
+
+function ratingClass(r) {
+  if (r === "Strong lean" || r === "Lean") return "good";
+  if (r === "Slight lean" || r === "Check role/news") return "warn";
+  return "";
+}
+
+function startText(b) {
+  const d = new Date(b.commence);
+  if (isNaN(d)) return "";
+  if (b.manual) return d.toLocaleDateString();
+  return d.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function resultText(b) {
+  if (b.type === "parlay") return b.legs.filter(function (l) { return l.result; }).length + " of " + b.legs.length + " legs graded";
+  if (b.actual == null) return "-";
+  if (b.type === "game") {
+    if (b.gl && b.gl.market === "total") return "Total " + b.actual;
+    return "Margin " + (b.actual > 0 ? "+" : "") + b.actual;
+  }
+  return String(b.actual);
+}
+
+function betCell(b) {
+  const td = document.createElement("td");
+  td.appendChild(PF.el("div", "bet", betName(b)));
+  if (b.type === "parlay") {
+    b.legs.forEach(function (l) {
+      const res = l.result ? " - " + l.result + (l.actual != null ? " (" + l.actual + ")" : "") : "";
+      td.appendChild(PF.el("div", "sub", l.player + " " + l.side + " " + l.line + " " + nice(l.market) +
+        " @ " + PF.american(l.odds) + res));
+    });
+  } else if (b.game) {
+    td.appendChild(PF.el("div", "sub", b.game));
+  }
+  const tags = PF.el("div", "sub");
+  tags.appendChild(PF.el("span", "tag", b.paper ? "Paper" : "Real"));
+  if (b.manual) tags.appendChild(PF.el("span", "tag", "Manual"));
+  if (b.rating) tags.appendChild(PF.el("span", "tag " + ratingClass(b.rating), b.rating));
+  td.appendChild(tags);
+  return td;
+}
+
+function setStatus(b, s) { PF.post("/bets/settle", { id: b.id, status: s }).then(load); }
+function deleteBet(b) {
+  if (!confirm("Delete this logged bet?")) return;
+  PF.post("/bets/delete", { id: b.id }).then(load);
+}
+
+function actionCell(b) {
+  const td = document.createElement("td");
+  function add(label, fn, cls) {
+    const x = PF.el("button", "sm " + (cls || "ghost"), label);
+    x.onclick = fn;
+    td.appendChild(x);
+    td.appendChild(document.createTextNode(" "));
+  }
+  if (b.status === "pending") {
+    add("Won", function () { setStatus(b, "won"); });
+    add("Lost", function () { setStatus(b, "lost"); });
+    add("Push", function () { setStatus(b, "push"); });
+  } else {
+    add("Undo", function () { setStatus(b, "pending"); });
+  }
+  add("Delete", function () { deleteBet(b); }, "red");
+  return td;
+}
+
+function makeTable(headers) {
+  const box = PF.el("div", "tablebox");
+  const t = document.createElement("table");
+  const thead = document.createElement("thead");
+  const hr = document.createElement("tr");
+  headers.forEach(function (h) { hr.appendChild(PF.el("th", "", h)); });
+  thead.appendChild(hr);
+  const body = document.createElement("tbody");
+  t.appendChild(thead);
+  t.appendChild(body);
+  box.appendChild(t);
+  return { box: box, body: body };
+}
+
+function addRow(body, cells) {
+  const tr = document.createElement("tr");
+  cells.forEach(function (c) { tr.appendChild(typeof c === "string" ? PF.el("td", "", c) : c); });
+  body.appendChild(tr);
+}
+
+function render() {
+  const f = $("filter").value;
+  const list = myBets.filter(function (b) { return f === "all" || (f === "paper") === !!b.paper; });
+  const settled = list.filter(function (b) { return b.status === "won" || b.status === "lost"; });
+  const pushes = list.filter(function (b) { return b.status === "push"; }).length;
+  const pending = list.filter(function (b) { return b.status === "pending"; });
+  const wins = settled.filter(function (b) { return b.status === "won"; }).length;
+
+  let profit = 0, risked = 0, expP = 0, expN = 0;
+  settled.forEach(function (b) {
+    profit += profitOf(b);
+    risked += b.stake;
+    if (b.fair_odds != null) { expP += 1 / b.fair_odds; expN += 1; }
+  });
+
+  // cards
+  const cards = $("cards");
+  cards.innerHTML = "";
+  function card(k, v, cls) {
+    const c = PF.el("div", "card");
+    c.appendChild(PF.el("div", "k", k));
+    c.appendChild(PF.el("div", "v " + (cls || ""), v));
+    cards.appendChild(c);
+  }
+  card("Record", wins + "-" + (settled.length - wins) + (pushes ? " +" + pushes + "P" : ""));
+  card("Profit", settled.length ? PF.money(profit) : "-", settled.length ? (profit >= 0 ? "good" : "bad") : "");
+  card("Return", risked ? (profit / risked * 100).toFixed(1) + "%" : "-", risked ? (profit >= 0 ? "good" : "bad") : "");
+  card("Waiting", String(pending.length));
+
+  const notes = [];
+  if (settled.length) {
+    notes.push("Win rate " + (wins / settled.length * 100).toFixed(1) + "%" +
+      (expN ? " (the tool expected " + (expP / expN * 100).toFixed(1) + "% on the " + expN + " bets it found)." : "."));
+  }
+  if (settled.length < 100) notes.push("Small samples swing wildly. Judge over 100 or more settled bets, not a handful.");
+  $("notes").textContent = notes.join(" ");
+
+  // by rating
+  const groups = {};
+  settled.forEach(function (b) {
+    if (!b.rating) return;
+    const g = groups[b.rating] || (groups[b.rating] = { w: 0, l: 0, p: 0 });
+    if (b.status === "won") { g.w += 1; } else { g.l += 1; }
+    g.p += profitOf(b);
+  });
+  const keys = ORDER.filter(function (k) { return groups[k]; });
+  const rb = $("rating");
+  rb.innerHTML = "";
+  if (keys.length) {
+    rb.appendChild(PF.el("h2", "", "By rating"));
+    const t = makeTable(["Rating", "Record", "Hit rate", "Profit"]);
+    keys.forEach(function (k) {
+      const g = groups[k];
+      addRow(t.body, [PF.el("td", "bet", k), g.w + "-" + g.l, Math.round(100 * g.w / (g.w + g.l)) + "%",
+        PF.el("td", g.p >= 0 ? "good" : "bad", PF.money(g.p))]);
+    });
+    rb.appendChild(t.box);
+  }
+
+  // waiting on results
+  const pd = $("pending");
+  pd.innerHTML = "";
+  if (!pending.length) {
+    pd.appendChild(PF.el("div", "muted", "Nothing waiting. Log bets from the Props, Hit-rate board or Game lines pages."));
+  } else {
+    const t = makeTable(["Bet", "Pays", "Stake", "Starts", "Actions"]);
+    pending.slice().sort(function (a, b) { return new Date(a.commence) - new Date(b.commence); }).forEach(function (b) {
+      const started = new Date(b.commence) < new Date();
+      addRow(t.body, [betCell(b), PF.american(b.odds), "$" + b.stake.toFixed(2),
+        PF.el("td", started ? "warn" : "", started ? "Started, waiting on the result" : startText(b)), actionCell(b)]);
+    });
+    pd.appendChild(t.box);
+  }
+
+  // settled
+  const sd = $("settled");
+  sd.innerHTML = "";
+  const done = list.filter(function (b) { return b.status !== "pending"; });
+  if (!done.length) {
+    sd.appendChild(PF.el("div", "muted", "No settled bets yet. Click Check results after games end."));
+  } else {
+    const t = makeTable(["Bet", "Pays", "Stake", "Result", "Outcome", "Profit", "Actions"]);
+    done.slice().reverse().forEach(function (b) {
+      const cls = b.status === "won" ? "good" : (b.status === "lost" ? "bad" : "");
+      const tag = PF.el("td", "");
+      tag.appendChild(PF.el("span", "tag " + cls, b.status.charAt(0).toUpperCase() + b.status.slice(1)));
+      const p = profitOf(b);
+      addRow(t.body, [betCell(b), PF.american(b.odds), "$" + b.stake.toFixed(2), resultText(b), tag,
+        PF.el("td", p > 0 ? "good" : (p < 0 ? "bad" : "muted"), b.status === "push" ? "push" : PF.money(p)), actionCell(b)]);
+    });
+    sd.appendChild(t.box);
+  }
+}
+
+function load() {
+  fetch("/bets").then(function (r) { return r.json(); }).then(function (b) { myBets = b; render(); });
+}
+
+$("filter").onchange = render;
+
+$("settle").onclick = function () {
+  const btn = this;
+  const st = $("status");
+  const log = $("log");
+  btn.disabled = true;
+  st.textContent = "Checking results... this can take a minute.";
+  PF.post("/bets/autosettle")
+    .then(function (res) {
+      if (!res.ok) { st.textContent = "Error: " + res.error; return; }
+      const hadPending = myBets.some(function (b) { return b.status === "pending"; });
+      st.textContent = res.changed + " bet(s) settled." + (hadPending ? "" : " Nothing was pending, so there was nothing to check.");
+      log.innerHTML = "";
+      res.messages.forEach(function (m) { log.appendChild(PF.el("div", "", m)); });
+      log.className = res.messages.length ? "panel" : "panel hidden";
+      load();
+      PF.refreshCredits();
+    })
+    .catch(function (e) { st.textContent = "Error: " + e.message; })
+    .finally(function () { btn.disabled = false; });
+};
+
+$("email").onclick = function () {
+  const st = $("status");
+  st.textContent = "Sending email...";
+  PF.post("/email/results")
+    .then(function (res) { st.textContent = res.ok ? res.message : "Email failed: " + res.error; })
+    .catch(function (e) { st.textContent = "Email failed: " + e.message; });
+};
+
+// ---------- add a bet I placed myself ----------
+const MANUAL = {
+  nba: [["points", "Points"], ["rebounds", "Rebounds"], ["assists", "Assists"]],
+  nfl: [["pass_yds", "Passing yards"], ["rush_yds", "Rushing yards"], ["reception_yds", "Receiving yards"],
+        ["receptions", "Receptions"], ["pass_tds", "Passing TDs"]]
+};
+
+function fillMarkets() {
+  const sel = $("m_market");
+  sel.innerHTML = "";
+  MANUAL[$("m_league").value].forEach(function (m) {
+    const o = document.createElement("option");
+    o.value = m[0];
+    o.textContent = m[1];
+    sel.appendChild(o);
+  });
+}
+
+function americanToDecimal(text) {
+  const n = parseFloat(String(text).replace("+", ""));
+  if (isNaN(n) || Math.abs(n) < 100) return null;
+  return n > 0 ? 1 + n / 100 : 1 + 100 / Math.abs(n);
+}
+
+function todayLocal() {
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+$("m_league").onchange = fillMarkets;
+fillMarkets();
+$("m_date").value = todayLocal();
+
+$("m_add").onclick = function () {
+  const msg = $("m_msg");
+  const val = function (id) { return $(id).value.trim(); };
+  const dec = americanToDecimal(val("m_odds"));
+  if (dec === null) { msg.textContent = "Enter odds like -110 or +134."; return; }
+  if (!val("m_date")) { msg.textContent = "Pick the game date."; return; }
+  PF.post("/bets/add", {
+    manual: true, paper: !$("m_real").checked, league: val("m_league"), game: val("m_game"),
+    commence: val("m_date") + "T20:00:00Z", player: val("m_player"), market: val("m_market"),
+    side: val("m_side"), line: val("m_line"), book: val("m_book"), odds: dec, stake: val("m_stake")
+  }).then(function (res) {
+    if (res.ok) {
+      msg.textContent = "Added.";
+      ["m_player", "m_line", "m_odds", "m_stake", "m_game"].forEach(function (id) { $(id).value = ""; });
+      load();
+    } else {
+      msg.textContent = res.error;
+    }
+  }).catch(function (e) { msg.textContent = "Error: " + e.message; });
+};
+
+load();
+</script>
+</body>
+</html>

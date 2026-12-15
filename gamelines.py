@@ -441,3 +441,12 @@ def settle_all(bets):
                 b["actual"] = actual
                 changed += 1
     return changed, messages
+    
+
+def read_static(name):
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return f"{name} was not found next to gamelines.py"

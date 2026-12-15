@@ -29,6 +29,7 @@
 </style>
 </head>
 <body>
+<script src="/common.js"></script>
 <h1 id="title">Hit-rate board</h1>
 <div>
   <a href="/">Back to the main page</a> &nbsp;|&nbsp; Board:
@@ -256,7 +257,7 @@ function render() {
         const stake = parseFloat(a);
         if (!(stake > 0)) return;
         logOne(r, stake).then(function (res) {
-          document.getElementById("msg").textContent = res.ok ? "Logged. See My bets on the main page." : res.error;
+          document.getElementById("msg").textContent = res.ok ? "Logged. See the My bets page." : res.error;
         });
       };
       td.appendChild(b);

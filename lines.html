@@ -31,6 +31,7 @@
 </style>
 </head>
 <body>
+<script src="/common.js"></script>
 <h1 id="title">Game lines</h1>
 <div>
   <a href="/">Back to the main page</a> &nbsp;|&nbsp; <a href="/board">Props board</a> &nbsp;|&nbsp; Sport:
@@ -240,7 +241,7 @@ function logOne(r) {
     pick: r.pick, selection: r.selection, market: r.market, line: r.line,
     odds: r.odds, fair_prob: r.fair_prob, ev: r.ev, stake: stake, paper: paperBox.checked
   }).then(function (res) {
-    msg.textContent = res.ok ? "Logged. See My bets on the main page." : res.error;
+    msg.textContent = res.ok ? "Logged. See the My bets page." : res.error;
   });
 }
 

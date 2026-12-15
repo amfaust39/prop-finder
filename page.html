@@ -48,9 +48,11 @@
     background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; }
   .form input[type=checkbox] { margin-right: 6px; }
   #settlelog { display: none; }
+h2, div:has(> #betfilter), #settlelog, #manual, #summary, #bets { display: none !important; }
 </style>
 </head>
 <body>
+<script src="/common.js"></script>
 <h1>Player Prop Finder</h1>
 <div>
   <select id="league">
@@ -626,7 +628,7 @@ function logBet(r) {
     ev: r.ev
   }).then(function (res) {
     if (res.ok) {
-      status.textContent = "Logged. See My bets below.";
+      status.textContent = "Logged. See the My bets page..";
       loadBets();
     } else {
       status.textContent = res.error;
@@ -770,7 +772,7 @@ function logParlay() {
       parlayMsg = "";
       render();
       renderParlay();
-      status.textContent = "Parlay logged. See My bets below.";
+      status.textContent = "Parlay logged. See the My bets page..";
       loadBets();
     } else {
       parlayMsg = res.error;

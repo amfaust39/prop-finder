@@ -476,6 +476,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, gamelines.read_page(), "text/html; charset=utf-8")
         elif url.path == "/linesdata":
             self.send_json(gamelines.load_saved(query.get("league", ["ncaab"])[0]))
+        elif url.path == "/app.css":
+            self.send(200, gamelines.read_static("app.css"), "text/css; charset=utf-8")
+        elif url.path == "/common.js":
+            self.send(200, gamelines.read_static("common.js"), "application/javascript; charset=utf-8")
+        elif url.path == "/mybets":
+            self.send(200, gamelines.read_static("bets.html"), "text/html; charset=utf-8")
         elif url.path == "/settings":
             self.send_json({"my_books": list(getattr(config, "MY_BOOKS", []))})
         elif url.path == "/data":
