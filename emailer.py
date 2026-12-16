@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 BETS_FILE = "my_bets.json"
-RATING_ORDER = ["Strong lean", "Lean", "Slight lean", "No bet",
+RATING_ORDER = ["Strong lean", "Lean", "Slight lean", "Model view", "No bet",
                 "Mixed signals", "Check role/news", "Few games"]
 DISCLAIMER = ("Research output, not betting advice. Ratings are a simple formula, any bet "
               "can lose, and lines move. Confirm the player is active and the price at the "

@@ -60,6 +60,7 @@ const PF = {
     .pf-nav{display:flex;flex-wrap:wrap;align-items:center;gap:6px 20px;padding:10px 20px;background:#171a21;border-bottom:1px solid #272c38;font:15px -apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#c6cbd8}
     .pf-nav a{color:#c6cbd8;text-decoration:none;padding:5px 1px;border-bottom:2px solid transparent}
     .pf-nav a.on{color:#fff;font-weight:bold;border-color:#3b82f6}
+    .pf-nav a.dim{color:#8b93a7;font-size:14px}
     .pf-nav a.pf-brand{color:#fff;font-weight:bold;font-size:17px;border:0}
     .pf-nav .pf-credits{color:#8fc1ff;font-size:14px}
     .pf-nav label{font-size:14px;color:#8b93a7}
@@ -73,10 +74,13 @@ const PF = {
   nav.style.margin = "-" + pad + "px -" + pad + "px 18px";
 
   const brand = PF.el("a", "pf-brand", "Prop Finder");
-  brand.href = "/";
+  brand.href = "/projections";
   nav.appendChild(brand);
-  [["/", "Projections"], ["/pricecheck", "Price check"], ["/board", "Hit-rate board"], ["/lines", "Game lines"], ["/mybets", "My bets"]].forEach(function (l) {
-    const a = PF.el("a", location.pathname === l[0] ? "on" : "", l[1]);
+  const here = location.pathname === "/" ? "/projections" : location.pathname;
+  [["/projections", "Projections", ""], ["/picks", "Picks", ""], ["/lines", "Game lines", ""],
+   ["/mybets", "My bets", ""], ["/board", "Hit-rate board", "dim"], ["/pricecheck", "Price check", "dim"]
+  ].forEach(function (l) {
+    const a = PF.el("a", (here === l[0] ? "on " : "") + l[2], l[1]);
     a.href = l[0];
     nav.appendChild(a);
   });

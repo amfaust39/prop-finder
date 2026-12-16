@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Picks</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+  .tag.strong{background:#14532d;color:#bbf7d0}
+  .tag.lean{background:#166534;color:#dcfce7}
+  .tag.slight{background:#713f12;color:#fde68a}
+  .tag.model{background:#1e3a5f;color:#cfe3ff}
+  .tag.news{background:#4c1d95;color:#ddd6fe}
+</style>
+</head>
+<body>
+<script src="/common.js"></script>
+<div class="wrap">
+  <h1 id="title">Picks</h1>
+  <div class="toolbar" id="leagues"></div>
+  <p class="muted">FanDuel's standard lines, rated by the projection model and the other sportsbooks'
+    prices. These are leads to check, not sure things. Confirm the price in the FanDuel app before
+    betting.</p>
+  <details class="panel">
+    <summary>How the ratings work</summary>
+    <p class="muted">For each FanDuel line, the model gives a chance for the Over, and the other books'
+      prices (with their fees removed) give the market's fair chance. The edge uses the average of the
+      two, and the better side is picked.</p>
+    <p class="muted"><b>Strong lean, Lean and Slight lean</b> need two things: FanDuel's price must be at
+      least as good as the market's own fair price (the old price-check kind of edge), and the model
+      must agree. A Slight lean needs about +2% on the blend, a Lean +3.5%, and a Strong lean +6% with
+      the model and market within 9 points of each other.</p>
+    <p class="muted"><b>Model view</b> means the model likes the pick but FanDuel's price is not better
+      than the market's fair price, or too few books price the line. It rests on the model beating the
+      market, which hasn't been shown yet. Model views are tracked separately in your results, so the
+      record will say whether they are worth anything. <b>Check news</b> means the model and market are
+      12 or more points apart, which usually means one of them is missing news, so it isn't rated.</p>
+    <p class="muted">An injury listing or a minutes change against the pick lowers it one level. Players
+      listed Out are hidden. Nothing here has been tested against betting prices, so the cutoffs are
+      guesses. Logging a pick saves a paper bet to My bets (graded for profit) and a prediction to the
+      Projections track record (graded for accuracy).</p>
+  </details>
+  <div class="toolbar">
+    <select id="games">
+      <option>1</option><option>2</option><option selected>3</option><option>4</option>
+      <option>5</option><option>6</option><option>8</option>
+    </select>
+    <span class="muted">next games</span>
+    <button id="pull">Pull FanDuel lines</button>
+    <span id="cost" class="muted"></span>
+    <span id="msg" class="muted"></span>
+  </div>
+  <div id="info" class="muted">Loading... this can take several seconds.</div>
+  <div id="newsbox"></div>
+  <div class="toolbar">
+    <select id="mode">
+      <option value="leans">Leans (Slight lean or better)</option>
+      <option value="model" selected>Leans + model views</option>
+      <option value="news">Leans + model views + check news</option>
+      <option value="all">Everything</option>
+    </select>
+    <input type="text" id="search" placeholder="Search a player">
+    <button id="logleans" class="ghost">Paper-log all rated picks ($1 each)</button>
+  </div>
+  <div class="tablebox">
+    <table>
+      <thead><tr><th>Rating</th><th>Pick</th><th>FanDuel</th><th>Edge</th><th class="hide-s">Why</th><th></th></tr></thead>
+      <tbody id="body"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const RANK = { "Strong lean": 4, "Lean": 3, "Slight lean": 2, "Model view": 1.5, "Check news": 1, "Stale lines": 1, "No bet": 0 };
+const NAMES = { nba: "NBA", nfl: "NFL" };
+
+function $(id) { return document.getElementById(id); }
+
+let LEAGUE = new URLSearchParams(location.search).get("league");
+if (LEAGUE !== "nba" && LEAGUE !== "nfl") {
+  try { LEAGUE = localStorage.getItem("picksLeague"); } catch (e) {}
+  if (LEAGUE !== "nba" && LEAGUE !== "nfl") LEAGUE = "nba";
+}
+try { localStorage.setItem("picksLeague", LEAGUE); } catch (e) {}
+$("title").textContent = "Picks: " + NAMES[LEAGUE];
+["nba", "nfl"].forEach(function (l) {
+  const a = PF.el("a", "pill" + (l === LEAGUE ? " on" : ""), NAMES[l]);
+  a.href = "/picks?league=" + l;
+  $("leagues").appendChild(a);
+});
+
+let DATA = null;
+const openKeys = new Set();
+
+function key(r) { return [r.event_id, r.player, r.stat, r.line].join("|"); }
+function pct(x) { return Math.round(x * 100) + "%"; }
+function signedPct(x) { return (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%"; }
+
+function tagClass(l) {
+  return { "Strong lean": "strong", "Lean": "lean", "Slight lean": "slight",
+           "Model view": "model", "Check news": "news", "Stale lines": "news" }[l] || "";
+}
+
+function startMs(r) {
+  const ms = new Date(r.commence).getTime();
+  return isNaN(ms) ? 9e15 : ms;
+}
+
+function stakeOf(r) {
+  const full = (r.p_side * r.odds - 1) / (r.odds - 1);
+  return Math.max(Math.min(full * 0.25, 0.005), 0) * PF.bankroll();
+}
+
+function visible() {
+  const mode = $("mode").value;
+  const q = $("search").value.trim().toLowerCase();
+  const now = Date.now();
+  return DATA.rows.filter(function (r) {
+    if (startMs(r) <= now) return false;
+    if (q && r.player.toLowerCase().indexOf(q) === -1) return false;
+    if (mode === "leans") return RANK[r.label] >= 2;
+    if (mode === "model") return RANK[r.label] >= 1.5;
+    if (mode === "news") return RANK[r.label] >= 1;
+    return true;
+  });
+}
+
+function entryFor(r) {
+  return {
+    league: LEAGUE, player: r.player, stat: r.stat, k: r.k, model_p: r.model_over, mu: r.mu,
+    market_p: r.fair_over, game: r.game, event_id: r.event_id, commence: r.commence,
+    price: r.side === "Over" ? r.odds : null
+  };
+}
+
+function betFor(r, stake, paper) {
+  return {
+    manual: true, paper: paper, league: LEAGUE, game: r.game, commence: r.commence,
+    player: r.player, market: r.stat, side: r.side, line: r.line, book: r.book,
+    odds: r.odds, stake: stake, rating: r.label, score: Math.round(r.edge * 1000) / 10
+  };
+}
+
+function logOne(r) {
+  const a = prompt("Stake in dollars for this " + (PF.paper() ? "paper " : "") + "bet:", "1");
+  if (a === null) return;
+  const stake = parseFloat(a);
+  if (!(stake > 0)) { alert("Enter a stake above 0."); return; }
+  PF.post("/bets/add", betFor(r, stake, PF.paper())).then(function (res) {
+    $("msg").textContent = res.ok ? "Logged. See My bets." : res.error;
+    PF.post("/proj/track", { entries: [entryFor(r)] });
+  });
+}
+
+$("logleans").onclick = async function () {
+  const btn = this;
+  const picks = visible().filter(function (r) { return RANK[r.label] >= 1.5; });
+  if (!picks.length) { $("msg").textContent = "No rated picks in the current view."; return; }
+  if (!confirm("Log " + picks.length + " paper bets at $1 each? Model views are logged under their own " +
+    "rating, so your results will show how they do compared with real leans.")) return;
+  btn.disabled = true;
+  let ok = 0, skipped = 0;
+  for (const r of picks) {
+    try {
+      const res = await PF.post("/bets/add", betFor(r, 1, true));
+      if (res.ok) { ok++; } else { skipped++; }
+      await PF.post("/proj/track", { entries: [entryFor(r)] });
+    } catch (e) { skipped++; }
+  }
+  btn.disabled = false;
+  $("msg").textContent = "Logged " + ok + " paper bets" + (skipped ? " (" + skipped + " skipped, already logged)" : "") + ".";
+};
+
+function showNews() {
+  const box = $("newsbox");
+  box.innerHTML = "";
+  if (!DATA || !DATA.news) return;
+  DATA.news.forEach(function (n) {
+    const d = PF.el("div", "panel");
+    d.appendChild(PF.el("div", "warn", "New injury news in " + n.game + " since your lines were pulled (" + n.pulled + "):"));
+    n.items.forEach(function (t) { d.appendChild(PF.el("div", "muted", t)); });
+    d.appendChild(PF.el("div", "muted", "Picks in this game show as Stale lines. Pull FanDuel lines again before trusting them."));
+    box.appendChild(d);
+  });
+}
+
+function render() {
+  showNews();
+  const body = $("body");
+  body.innerHTML = "";
+  if (!DATA || DATA.error) return;
+  const list = visible();
+  list.sort(function (a, b) { return (RANK[b.label] - RANK[a.label]) || (b.edge - a.edge); });
+
+  list.forEach(function (r) {
+    const k = key(r);
+    const tr = PF.el("tr", "row");
+
+    const c1 = PF.el("td");
+    c1.appendChild(PF.el("span", "tag " + tagClass(r.label), r.label));
+    tr.appendChild(c1);
+
+    const c2 = PF.el("td");
+    c2.appendChild(PF.el("div", "bet", r.player + " " + r.side + " " + r.line + " " + r.stat.replace("_", " ")));
+    c2.appendChild(PF.el("div", "sub", r.game + " | " + PF.until(startMs(r))));
+    tr.appendChild(c2);
+
+    const c3 = PF.el("td");
+    c3.appendChild(PF.el("div", "bet", PF.american(r.odds)));
+    c3.appendChild(PF.el("div", "sub", r.book));
+    tr.appendChild(c3);
+
+    const c4 = PF.el("td");
+    const good = RANK[r.label] >= 2;
+    c4.appendChild(PF.el("div", "edge " + (good ? "good" : ""), signedPct(r.edge)));
+    c4.appendChild(PF.el("div", "sub", "model alone " + signedPct(r.edge_model) + " | " +
+      (r.edge_market != null ? "market alone " + signedPct(r.edge_market) : "no market check")));
+    tr.appendChild(c4);
+
+    const c5 = PF.el("td", "hide-s");
+    const chips = PF.el("div", "chips");
+    r.why.slice(0, 3).forEach(function (w) { chips.appendChild(PF.el("span", "tag " + (w[1] ? "warn" : ""), w[0])); });
+    if (r.why.length > 3) chips.appendChild(PF.el("span", "tag", "+" + (r.why.length - 3)));
+    c5.appendChild(chips);
+    tr.appendChild(c5);
+
+    const c6 = PF.el("td");
+    const b = PF.el("button", "sm ghost", "Log");
+    b.onclick = function (e) { e.stopPropagation(); logOne(r); };
+    c6.appendChild(b);
+    tr.appendChild(c6);
+
+    tr.onclick = function () {
+      if (openKeys.has(k)) { openKeys.delete(k); } else { openKeys.add(k); }
+      render();
+    };
+    body.appendChild(tr);
+
+    if (openKeys.has(k)) {
+      const dr = PF.el("tr", "detail");
+      const dd = PF.el("td");
+      dd.colSpan = 6;
+      const pairs = [
+        ["Chances", "model " + pct(r.model_over) + " Over | market " +
+          (r.fair_over != null ? pct(r.fair_over) : "n/a") + " Over | used " + pct(r.p_side) +
+          " for the " + r.side, false],
+        ["Price", "FanDuel pays " + PF.american(r.odds) + " (" + r.odds.toFixed(2) + "), which needs " +
+          (100 / r.odds).toFixed(1) + "% to break even", false],
+        ["Edge", signedPct(r.edge) + " on the blend, " + signedPct(r.edge_model) + " on the model alone, " +
+          (r.edge_market != null ? signedPct(r.edge_market) + " on the market alone" : "no market check"), false],
+        ["Books", r.books_used + " other books on this line", r.books_used < 3]
+      ];
+      r.why.forEach(function (w) { pairs.push(["Why", w[0], w[1]]); });
+      pairs.push(["Suggested real stake", "$" + stakeOf(r).toFixed(2) +
+        " (a quarter of the Kelly amount, capped at 0.5% of your bankroll). Paper bets default to $1.", false]);
+      PF.details(dd, pairs);
+      dr.appendChild(dd);
+      body.appendChild(dr);
+    }
+  });
+
+  if (!list.length) {
+    const tr = PF.el("tr");
+    const td = PF.el("td", "muted", "No picks in this view. That is normal: most lines come out as No bet. " +
+      "Try Everything, pull lines for more games, or pull again closer to game time.");
+    td.colSpan = 6;
+    tr.appendChild(td);
+    body.appendChild(tr);
+  }
+}
+
+$("mode").onchange = render;
+$("search").oninput = render;
+window.addEventListener("pf-bankroll", render);
+
+function costText() { $("cost").textContent = "about " + (Number($("games").value) * 3) + " credits"; }
+$("games").onchange = costText;
+costText();
+
+function load() {
+  fetch("/picksdata?league=" + LEAGUE)
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      DATA = d;
+      if (d.error) { $("info").textContent = d.error; return; }
+      let age = "";
+      if (d.lines_updated) {
+        const t = new Date(d.lines_updated.replace(" ", "T")).getTime();
+        const mins = Math.round((Date.now() - t) / 60000);
+        age = "FanDuel lines pulled " + d.lines_updated + (mins > 120 ? " (" + mins + " minutes ago, prices may have moved)" : "");
+      }
+      $("info").textContent = [age, d.n_lines + " lines saved", d.rows.length + " rated"].filter(Boolean).join(" | ") +
+        (d.notes.length ? " | " + d.notes.join(" ") : "");
+      render();
+    })
+    .catch(function (e) { $("info").textContent = "Error: " + e.message; });
+}
+
+$("pull").onclick = function () {
+  const n = Number($("games").value);
+  if (!confirm("Pulling FanDuel lines for the next " + n + " games costs about " + (n * 3) + " credits. Continue?")) return;
+  const btn = this;
+  btn.disabled = true;
+  $("msg").textContent = "Pulling...";
+  PF.post("/picks/pull", { league: LEAGUE, games: n })
+    .then(function (res) {
+      if (!res.ok) { $("msg").textContent = res.error; return; }
+      $("msg").textContent = "Pulled " + res.games + " games, " + res.lines + " lines" +
+        (res.cost != null ? ", " + res.cost + " credits" : "") +
+        (res.errors.length ? ". Problems: " + res.errors.join("; ") : "") + ".";
+      PF.refreshCredits();
+      load();
+    })
+    .catch(function (e) { $("msg").textContent = "Error: " + e.message; })
+    .finally(function () { btn.disabled = false; });
+};
+
+load();
+setInterval(render, 60000);
+</script>
+</body>
+</html>

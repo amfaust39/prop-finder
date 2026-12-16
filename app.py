@@ -12,6 +12,7 @@ from urllib.parse import urlparse, parse_qs
 import config
 import emailer
 import gamelines
+import picks
 import projlog
 import props_explore
 import props_finder
@@ -485,6 +486,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, gamelines.read_static("common.js"), "application/javascript; charset=utf-8")
         elif url.path == "/mybets":
             self.send(200, gamelines.read_static("bets.html"), "text/html; charset=utf-8")
+        elif url.path == "/picks":
+            self.send(200, gamelines.read_static("picks.html"), "text/html; charset=utf-8")
+        elif url.path == "/picksdata":
+            self.send_json(picks.build(league))
         elif url.path == "/projections":
             self.send(200, gamelines.read_static("projections.html"), "text/html; charset=utf-8")
         elif url.path == "/projdata":
@@ -553,6 +558,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(gamelines.refresh(data.get("league", "ncaab")))
         elif path == "/lines/log":
             self.send_json(gamelines.log_bet(data))
+        elif path == "/picks/pull":
+            self.send_json(picks.pull(data.get("league", "nba"), data.get("games", 3)))
         elif path == "/proj/track":
             self.send_json(projlog.track(data))
         elif path == "/proj/grade":

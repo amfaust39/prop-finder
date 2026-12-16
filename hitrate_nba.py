@@ -97,10 +97,10 @@ def load_league_log(season, max_age_hours):
         raise
 
 
-def load_injuries():
+def load_injuries(fresh=False):
     """Injuries from ESPN's public list (unofficial). Keyed by normalized player name."""
     entry = _injuries.get("data")
-    if entry and time.time() - entry["time"] < INJURY_MINUTES * 60:
+    if not fresh and entry and time.time() - entry["time"] < INJURY_MINUTES * 60:
         return entry["data"]
     r = requests.get(INJURY_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
     r.raise_for_status()
@@ -127,7 +127,7 @@ def load_injuries():
                 "status": status or "Listed",
                 "rank": rank,
                 "kind": kind if isinstance(kind, str) else "",
-                "note": (item.get("shortComment") or "")[:80],
+                "note": (item.get("shortComment") or "")[:80], "date": item.get("date"),
             }
     _injuries["data"] = {"time": time.time(), "data": out}
     return out
