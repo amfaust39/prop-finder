@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projections</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+  .chip{display:inline-block;margin:0;padding:3px 9px;border-radius:12px;font-size:12.5px;background:#252a36;color:#d7dbe6;border:0;cursor:pointer}
+  .chip.s{background:#14532d;color:#bbf7d0}
+  .chip.m{background:#1e3a5f;color:#cfe3ff}
+  .chip.p{background:#4a3a12;color:#fde68a}
+  .chip.l{background:#3b1f1f;color:#fecaca}
+  .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+  details.panel summary{margin-bottom:6px}
+</style>
+</head>
+<body>
+<script src="/common.js"></script>
+<div class="wrap">
+  <h1 id="title">Projections</h1>
+  <div class="toolbar" id="leagues"></div>
+  <div class="toolbar">
+    <button class="pill on" id="tabtonight">Upcoming</button>
+    <button class="pill" id="tabrecord">Track record</button>
+  </div>
+
+  <div id="tonight">
+    <p class="muted">Every player's projected stats, with a chance for each rung. These are model
+      estimates, not predictions of certainty.</p>
+    <details class="panel">
+      <summary>How to read this</summary>
+      <p class="muted">A chip like <b id="example">25+ 55% (-122)</b> means a 55% chance he reaches that number,
+        and -122 is the price that chance would make fair. A FanDuel price better than that is value if
+        the model is right, and a worse price is not. Colors: green is 60% and up, blue 35 to 60%, amber
+        15 to 35%, red under 15%. Click a chip to track it, and type FanDuel's price from the app if you
+        want results with profit. <b>Track everything shown</b> tracks every visible rung for the games
+        starting soon, with no price.</p>
+      <p class="muted" id="how-nba">NBA: minutes times his per-minute rate, adjusted for the opponent's
+        defense and for rotation players who are out. In past box scores it beat the last-10 hit rate by
+        about 5%. Teammates out comes from the injury report, so a Questionable player who ends up sitting
+        is missed, and the effect is team-wide, not specific to who benefits.</p>
+      <p class="muted" id="how-nfl">NFL: a recent-form average adjusted for how the opponent's defense does
+        against his position. In past seasons it beat the last-10 hit rate by about 3% to 5%, less than in
+        the NBA. Every chance means "if he plays and records a stat," so a game where he sits out or has no
+        catch is left out, which makes Unders on low-usage players look worse than they are. In tests,
+        rungs the model put under 10% hit more often than that, so the real chance is probably a bit
+        higher, and passing yards ran a few points low in 2026. Players Out or Doubtful are hidden. Other
+        key players out are shown for context but aren't in the numbers.</p>
+      <p class="muted">None of this has been tested against betting prices. Long shots are the least reliable,
+        because small errors in a 5% chance are big in relative terms.</p>
+    </details>
+    <div class="toolbar">
+      <input type="text" id="search" placeholder="Search a player">
+      <select id="statfilter"><option value="all">All stats</option></select>
+      <select id="rangefilter">
+        <option value="all">All chances</option>
+        <option value="safe">Safer (60%+)</option>
+        <option value="mid">Coin flips (35% to 60%)</option>
+        <option value="plus">Plus money (15% to 35%)</option>
+        <option value="long">Long shots (under 15%)</option>
+      </select>
+      <button id="trackall" class="ghost">Track everything shown</button>
+      <span id="msg" class="muted"></span>
+    </div>
+    <div id="info" class="muted">Loading... this can take several seconds.</div>
+    <div id="games"></div>
+  </div>
+
+  <div id="record" class="hidden">
+    <div class="toolbar">
+      <button id="gradebtn">Grade results</button>
+      <span id="gstatus" class="muted"></span>
+    </div>
+    <p class="muted" id="voidnote"></p>
+    <div id="recordbody"></div>
+  </div>
+</div>
+
+<script>
+const CONF = {
+  nba: { name: "NBA", keys: ["PTS", "REB", "AST"],
+         stat: { PTS: "points", REB: "rebounds", AST: "assists" },
+         heads: { PTS: "Points", REB: "Rebounds", AST: "Assists" }, hours: 12, minutes: true,
+         example: "25+ 55% (-122)",
+         voidNote: "Predictions for a player who didn't play are marked void and left out." },
+  nfl: { name: "NFL", keys: ["pass_yds", "rush_yds", "reception_yds"],
+         stat: { pass_yds: "pass_yds", rush_yds: "rush_yds", reception_yds: "reception_yds" },
+         heads: { pass_yds: "Passing yards", rush_yds: "Rushing yards", reception_yds: "Receiving yards" },
+         hours: 30, minutes: false, example: "250+ 55% (-122)",
+         voidNote: "A player with no stat row in a game (didn't play, or played without recording the stat) is marked void and left out. That matches what the chances mean." }
+};
+
+function $(id) { return document.getElementById(id); }
+
+let LEAGUE = new URLSearchParams(location.search).get("league");
+if (!CONF[LEAGUE]) {
+  try { LEAGUE = localStorage.getItem("projLeague"); } catch (e) {}
+  if (!CONF[LEAGUE]) LEAGUE = "nba";
+}
+try { localStorage.setItem("projLeague", LEAGUE); } catch (e) {}
+const C = CONF[LEAGUE];
+
+$("title").textContent = "Projections: " + C.name;
+["nba", "nfl"].forEach(function (l) {
+  const a = PF.el("a", "pill" + (l === LEAGUE ? " on" : ""), CONF[l].name);
+  a.href = "/projections?league=" + l;
+  $("leagues").appendChild(a);
+});
+C.keys.forEach(function (k) {
+  const o = document.createElement("option");
+  o.value = C.stat[k];
+  o.textContent = C.heads[k];
+  $("statfilter").appendChild(o);
+});
+$("how-nba").style.display = LEAGUE === "nba" ? "block" : "none";
+$("how-nfl").style.display = LEAGUE === "nfl" ? "block" : "none";
+$("example").textContent = C.example;
+$("voidnote").textContent = C.voidNote;
+
+let DATA = null;
+
+function chipClass(p) { return p >= 0.6 ? "s" : (p >= 0.35 ? "m" : (p >= 0.15 ? "p" : "l")); }
+
+function inRange(p) {
+  const r = $("rangefilter").value;
+  if (r === "safe") return p >= 0.6;
+  if (r === "mid") return p >= 0.35 && p < 0.6;
+  if (r === "plus") return p >= 0.15 && p < 0.35;
+  if (r === "long") return p < 0.15;
+  return true;
+}
+
+function statShown(s) {
+  const f = $("statfilter").value;
+  return f === "all" || f === C.stat[s];
+}
+
+function playerShown(p) {
+  const q = $("search").value.trim().toLowerCase();
+  return !q || p.name.toLowerCase().indexOf(q) !== -1;
+}
+
+function americanToDecimal(text) {
+  const n = parseFloat(String(text).replace("+", ""));
+  if (isNaN(n) || Math.abs(n) < 100) return null;
+  return n > 0 ? 1 + n / 100 : 1 + 100 / Math.abs(n);
+}
+
+function entryFor(g, p, s, k, prob, marketP) {
+  return {
+    league: LEAGUE, player: p.name, stat: C.stat[s], k: k, model_p: prob, mu: p.stats[s].mu,
+    market_p: marketP, game: g.game, event_id: g.event_id, commence: g.commence
+  };
+}
+
+function mainEntry(g, p, s) {
+  const st = p.stats[s];
+  const m = st && st.market;
+  if (!m || m.fair_over == null) return null;
+  return entryFor(g, p, s, Math.floor(m.line) + 1, m.model_over, m.fair_over);
+}
+
+function shownEntries() {
+  const out = [];
+  const limit = Date.now() + C.hours * 3600 * 1000;
+  (DATA.games || []).forEach(function (g) {
+    if (new Date(g.commence).getTime() > limit) return;
+    g.players.forEach(function (p) {
+      if (!playerShown(p)) return;
+      C.keys.forEach(function (s) {
+        if (!p.stats[s] || !statShown(s)) return;
+        const main = mainEntry(g, p, s);
+        const have = {};
+        p.stats[s].ladder.forEach(function (r) {
+          if (!inRange(r.p)) return;
+          have[r.k] = true;
+          out.push(entryFor(g, p, s, r.k, r.p, (main && main.k === r.k) ? main.market_p : null));
+        });
+        if (main && !have[main.k]) out.push(main);
+      });
+    });
+  });
+  return out;
+}
+
+function trackOne(g, p, s, r) {
+  const a = prompt("FanDuel's price for " + p.name + " " + r.k + "+ " + C.stat[s] +
+    " (American, like +150 or -120). Leave it blank to track without a price.", "");
+  if (a === null) return;
+  let price = null;
+  if (a.trim()) {
+    price = americanToDecimal(a);
+    if (price === null) { $("msg").textContent = "That price isn't valid. Use something like +150 or -120."; return; }
+  }
+  const main = mainEntry(g, p, s);
+  const e = entryFor(g, p, s, r.k, r.p, (main && main.k === r.k) ? main.market_p : null);
+  e.price = price;
+  PF.post("/proj/track", { entries: [e] }).then(function (res) {
+    $("msg").textContent = res.ok
+      ? (res.added ? "Tracked." : "Already tracked" + (price ? ", price saved." : "."))
+      : res.error;
+  });
+}
+
+function playerCell(p) {
+  const td = PF.el("td");
+  td.appendChild(PF.el("div", "bet", p.name));
+  td.appendChild(PF.el("div", "sub", p.team + " vs " + p.opp +
+    (C.minutes ? " | " + Math.round(p.minutes) + " min projected" : " | " + p.pos)));
+  if (C.minutes && p.min_flag) {
+    td.appendChild(PF.el("div", "sub warn", "minutes " + p.min_flag + " lately (" + Math.round(p.min_l5) +
+      " last 5 vs " + Math.round(p.min_season) + " season)"));
+  }
+  if (p.injury) td.appendChild(PF.el("div", "sub warn", "Injury report: " + p.injury));
+  return td;
+}
+
+function statCell(g, p, s) {
+  const td = PF.el("td");
+  const st = p.stats[s];
+  if (!st || !statShown(s)) { td.className = "muted"; td.textContent = "-"; return td; }
+  td.appendChild(PF.el("div", "sub", "projected " + st.mu.toFixed(1) + " | last 10 avg " + st.avg10.toFixed(1)));
+  const m = st.market;
+  if (m && m.fair_over != null) {
+    const disagree = Math.abs(m.model_over - m.fair_over) >= 0.08;
+    td.appendChild(PF.el("div", "sub" + (disagree ? " warn" : ""),
+      "market line " + m.line + ": model over " + Math.round(m.model_over * 100) + "% vs market " +
+      Math.round(m.fair_over * 100) + "%" + (disagree ? " (they disagree, check news)" : "")));
+  }
+  const chips = PF.el("div", "chips");
+  st.ladder.forEach(function (r) {
+    if (!inRange(r.p)) return;
+    const b = PF.el("button", "chip " + chipClass(r.p), r.k + "+ " + Math.round(r.p * 100) + "% (" + r.odds + ")");
+    b.title = (LEAGUE === "nfl" && r.p < 0.10)
+      ? "Long shot. In tests, rungs the model put under 10% hit more often than that. Click to track."
+      : "Click to track this rung";
+    b.onclick = function () { trackOne(g, p, s, r); };
+    chips.appendChild(b);
+  });
+  if (!chips.children.length) chips.appendChild(PF.el("span", "sub", "no rungs in this range"));
+  td.appendChild(chips);
+  return td;
+}
+
+function render() {
+  const box = $("games");
+  box.innerHTML = "";
+  if (!DATA || DATA.error) return;
+  if (!DATA.games.length) {
+    box.appendChild(PF.el("div", "muted", "No " + C.name + " games in the window."));
+    return;
+  }
+  DATA.games.forEach(function (g) {
+    const players = g.players.filter(playerShown);
+    if (!players.length) return;
+    const det = document.createElement("details");
+    det.className = "panel";
+    det.open = true;
+    det.appendChild(PF.el("summary", "", g.game + "   |   " + PF.until(new Date(g.commence).getTime())));
+    Object.keys(g.absent).forEach(function (t) {
+      const a = g.absent[t];
+      if (a.names.length) {
+        det.appendChild(PF.el("div", "warn", t + (C.minutes ? " rotation players out: " : " key players out: ") +
+          a.names.join("; ") + (C.minutes ? " (teammates effect applied)" : " (shown for context, not in the numbers)")));
+      }
+    });
+    if (C.minutes && g.out.length) {
+      det.appendChild(PF.el("div", "muted", "Also out: " + g.out.map(function (o) {
+        return o.name + " (" + o.team + ")"; }).join(", ")));
+    }
+    const wrap = PF.el("div", "tablebox");
+    const t = document.createElement("table");
+    const hr = document.createElement("tr");
+    ["Player"].concat(C.keys.map(function (s) { return C.heads[s]; })).forEach(function (h) {
+      hr.appendChild(PF.el("th", "", h));
+    });
+    const thead = document.createElement("thead");
+    thead.appendChild(hr);
+    t.appendChild(thead);
+    const body = document.createElement("tbody");
+    players.forEach(function (p) {
+      const tr = document.createElement("tr");
+      tr.appendChild(playerCell(p));
+      C.keys.forEach(function (s) { tr.appendChild(statCell(g, p, s)); });
+      body.appendChild(tr);
+    });
+    t.appendChild(body);
+    wrap.appendChild(t);
+    det.appendChild(wrap);
+    box.appendChild(det);
+  });
+}
+
+["statfilter", "rangefilter"].forEach(function (id) { $(id).onchange = render; });
+$("search").oninput = render;
+
+$("trackall").onclick = function () {
+  if (!DATA || DATA.error) return;
+  const entries = shownEntries();
+  if (!entries.length) { $("msg").textContent = "Nothing shown to track (only games starting within " + C.hours + " hours count)."; return; }
+  if (!confirm("Track " + entries.length + " predictions for games starting within " + C.hours +
+    " hours (no prices)? They are graded from box scores after the games.")) return;
+  const btn = this;
+  btn.disabled = true;
+  PF.post("/proj/track", { entries: entries })
+    .then(function (res) {
+      $("msg").textContent = res.ok
+        ? "Tracked " + res.added + " new predictions (" + res.skipped + " already tracked)."
+        : res.error;
+    })
+    .catch(function (e) { $("msg").textContent = "Error: " + e.message; })
+    .finally(function () { btn.disabled = false; });
+};
+
+fetch("/projdata?league=" + LEAGUE)
+  .then(function (r) { return r.json(); })
+  .then(function (d) {
+    DATA = d;
+    if (d.error) { $("info").textContent = d.error; return; }
+    $("info").textContent = "Updated " + d.updated + " | " + d.games.length + " games coming up" +
+      (d.notes.length ? " | " + d.notes.join(" ") : "");
+    render();
+  })
+  .catch(function (e) { $("info").textContent = "Error: " + e.message; });
+setInterval(render, 60000);
+
+// ---------- track record ----------
+
+function show(which) {
+  $("tonight").className = which === "tonight" ? "" : "hidden";
+  $("record").className = which === "record" ? "" : "hidden";
+  $("tabtonight").className = "pill" + (which === "tonight" ? " on" : "");
+  $("tabrecord").className = "pill" + (which === "record" ? " on" : "");
+  if (which === "record") loadRecord();
+}
+$("tabtonight").onclick = function () { show("tonight"); };
+$("tabrecord").onclick = function () { show("record"); };
+
+function pct(x) { return (x * 100).toFixed(1) + "%"; }
+
+function makeTable(headers) {
+  const box = PF.el("div", "tablebox");
+  const t = document.createElement("table");
+  const thead = document.createElement("thead");
+  const hr = document.createElement("tr");
+  headers.forEach(function (h) { hr.appendChild(PF.el("th", "", h)); });
+  thead.appendChild(hr);
+  const body = document.createElement("tbody");
+  t.appendChild(thead);
+  t.appendChild(body);
+  box.appendChild(t);
+  return { box: box, body: body };
+}
+
+function addRow(body, cells) {
+  const tr = document.createElement("tr");
+  cells.forEach(function (c) { tr.appendChild(typeof c === "string" ? PF.el("td", "", c) : c); });
+  body.appendChild(tr);
+}
+
+function renderRecord(r) {
+  const box = $("recordbody");
+  box.innerHTML = "";
+  const cards = PF.el("div", "cards");
+  [["Tracked", r.total], ["Graded", r.graded], ["Waiting", r.pending], ["Void", r.void]].forEach(function (c) {
+    const d = PF.el("div", "card");
+    d.appendChild(PF.el("div", "k", c[0]));
+    d.appendChild(PF.el("div", "v", String(c[1])));
+    cards.appendChild(d);
+  });
+  box.appendChild(cards);
+  if (!r.graded) {
+    box.appendChild(PF.el("p", "muted", "Nothing graded yet. Track predictions on the Upcoming tab, then click Grade results after the games end."));
+    return;
+  }
+  box.appendChild(PF.el("p", "muted", "The model averaged " + pct(r.avg_model) + " and " + pct(r.hit_rate) +
+    " actually hit. Brier score " + r.brier.toFixed(4) + " (lower is better)."));
+
+  box.appendChild(PF.el("h2", "", "Did the chances come true?"));
+  box.appendChild(PF.el("p", "muted", "When the model says 30%, about 30% should hit. A positive gap means rungs hit more often than the model said."));
+  let t = makeTable(["Model said", "Rungs", "Model average", "Actual", "Gap"]);
+  r.bins.forEach(function (b) {
+    const gap = b.actual - b.model;
+    addRow(t.body, [Math.round(b.lo * 100) + "% to " + Math.round(b.hi * 100) + "%", String(b.n), pct(b.model), pct(b.actual),
+      PF.el("td", Math.abs(gap) >= 0.05 ? "warn" : "", (gap >= 0 ? "+" : "") + (gap * 100).toFixed(1) + " points")]);
+  });
+  box.appendChild(t.box);
+
+  box.appendChild(PF.el("h2", "", "By stat"));
+  t = makeTable(["Stat", "Rungs", "Model average", "Actual"]);
+  r.by_stat.forEach(function (s) { addRow(t.body, [s.stat, String(s.n), pct(s.model), pct(s.actual)]); });
+  box.appendChild(t.box);
+
+  if (r.vs_market) {
+    box.appendChild(PF.el("h2", "", "Model against the market"));
+    const v = r.vs_market;
+    box.appendChild(PF.el("p", "muted", "On " + v.n + " standard-line rungs that had a market price. Brier score, lower is better: " +
+      "model " + v.model.toFixed(4) + ", market " + v.market.toFixed(4) + ", average of both " + v.blend.toFixed(4) +
+      ". If the market scores lower, the model adds nothing beyond it. If the average scores lowest, blending helps."));
+  }
+  if (r.priced) {
+    box.appendChild(PF.el("h2", "", "Rungs where you entered FanDuel's price"));
+    box.appendChild(PF.el("p", "muted", r.priced.n + " graded. At $1 each, profit " +
+      (r.priced.profit >= 0 ? "+" : "-") + "$" + Math.abs(r.priced.profit).toFixed(2) + " (" +
+      (r.priced.ret * 100).toFixed(1) + "% of money risked). A small sample proves nothing."));
+  }
+}
+
+function loadRecord() {
+  fetch("/projreport?league=" + LEAGUE).then(function (r) { return r.json(); }).then(renderRecord);
+}
+
+$("gradebtn").onclick = function () {
+  const btn = this;
+  btn.disabled = true;
+  $("gstatus").textContent = "Grading... this can take a minute.";
+  PF.post("/proj/grade", { league: LEAGUE })
+    .then(function (res) {
+      $("gstatus").textContent = res.ok
+        ? "Graded " + res.graded + ", void " + res.void + ", waiting " + res.waiting +
+          (res.problems ? ", could not check " + res.problems : "") + "."
+        : "Error: " + res.error;
+      loadRecord();
+    })
+    .catch(function (e) { $("gstatus").textContent = "Error: " + e.message; })
+    .finally(function () { btn.disabled = false; });
+};
+</script>
+</body>
+</html>

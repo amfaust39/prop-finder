@@ -12,6 +12,7 @@ from urllib.parse import urlparse, parse_qs
 import config
 import emailer
 import gamelines
+import projlog
 import props_explore
 import props_finder
 from config import LEAGUES
@@ -453,6 +454,8 @@ class Handler(BaseHTTPRequestHandler):
             league = "nba"
 
         if url.path == "/":
+            self.send(200, gamelines.read_static("projections.html"), "text/html; charset=utf-8")
+        elif url.path == "/pricecheck":
             try:
                 with open(PAGE_FILE, encoding="utf-8") as f:
                     page = f.read()
@@ -482,6 +485,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, gamelines.read_static("common.js"), "application/javascript; charset=utf-8")
         elif url.path == "/mybets":
             self.send(200, gamelines.read_static("bets.html"), "text/html; charset=utf-8")
+        elif url.path == "/projections":
+            self.send(200, gamelines.read_static("projections.html"), "text/html; charset=utf-8")
+        elif url.path == "/projdata":
+            self.send_json(projlog.data(league))
+        elif url.path == "/projreport":
+            self.send_json(projlog.report(league))
         elif url.path == "/settings":
             self.send_json({"my_books": list(getattr(config, "MY_BOOKS", []))})
         elif url.path == "/data":
@@ -544,6 +553,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(gamelines.refresh(data.get("league", "ncaab")))
         elif path == "/lines/log":
             self.send_json(gamelines.log_bet(data))
+        elif path == "/proj/track":
+            self.send_json(projlog.track(data))
+        elif path == "/proj/grade":
+            self.send_json(projlog.grade_all(data.get("league")))
         elif path == "/shutdown":
             self.send_json({"ok": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()

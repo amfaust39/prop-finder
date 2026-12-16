@@ -75,7 +75,7 @@ const PF = {
   const brand = PF.el("a", "pf-brand", "Prop Finder");
   brand.href = "/";
   nav.appendChild(brand);
-  [["/", "Props"], ["/board", "Hit-rate board"], ["/lines", "Game lines"], ["/mybets", "My bets"]].forEach(function (l) {
+  [["/", "Projections"], ["/pricecheck", "Price check"], ["/board", "Hit-rate board"], ["/lines", "Game lines"], ["/mybets", "My bets"]].forEach(function (l) {
     const a = PF.el("a", location.pathname === l[0] ? "on" : "", l[1]);
     a.href = l[0];
     nav.appendChild(a);
