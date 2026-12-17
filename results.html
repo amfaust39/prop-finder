@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Results</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<script src="/common.js"></script>
+<div class="wrap">
+  <h1>Results</h1>
+  <div class="toolbar">
+    <button id="grade">Grade everything</button>
+    <span id="gmsg" class="muted"></span>
+  </div>
+  <h2>Your bets</h2>
+  <p class="muted">Only settled bets count (wins and losses, not pushes). <b>Needs</b> is the win rate you'd
+    need just to break even at those odds. The <b>luck score</b> is profit divided by the normal up-and-down
+    for bets at those odds. Between -2 and +2, the results can't be told apart from luck. Paper and real bets
+    are counted together.</p>
+  <div id="bets"></div>
+  <div id="betnotes"></div>
+  <h2>Prediction accuracy</h2>
+  <p class="muted">The tracked predictions (from Today, Track the slate, and Picks) don't need betting prices.
+    They show whether the model's chances come true, and whether it beats the market's own prices.</p>
+  <div id="preds"></div>
+</div>
+
+<script>
+function $(id) { return document.getElementById(id); }
+function pct(x) { return (x * 100).toFixed(1) + "%"; }
+
+const GROUPS = [
+  ["Picks: leans (FanDuel beat the market's price)", function (b) {
+    return b.src === "picks" && ["Strong lean", "Lean", "Slight lean"].indexOf(b.rating) !== -1; }],
+  ["Picks: model views (rests on the model beating the market)", function (b) {
+    return b.src === "picks" && b.rating === "Model view"; }],
+  ["Picks: other ratings", function (b) { return b.src === "picks"; }],
+  ["Hit-rate board bets (the older rating formula)", function (b) { return !!b.rating; }],
+  ["Bets without a rating (your own, parlays, game lines)", function () { return true; }]
+];
+
+function statsOf(list) {
+  const settled = list.filter(function (b) { return b.status === "won" || b.status === "lost"; });
+  let wins = 0, profit = 0, risked = 0, varsum = 0, be = 0;
+  settled.forEach(function (b) {
+    if (b.status === "won") { wins++; profit += b.stake * (b.odds - 1); } else { profit -= b.stake; }
+    risked += b.stake;
+    varsum += b.stake * b.stake * (b.odds - 1);
+    be += 1 / b.odds;
+  });
+  return {
+    n: settled.length, wins: wins, losses: settled.length - wins,
+    pushes: list.filter(function (b) { return b.status === "push"; }).length,
+    pending: list.filter(function (b) { return b.status === "pending"; }).length,
+    profit: profit, ret: risked ? profit / risked : null,
+    be: settled.length ? be / settled.length : null,
+    z: varsum > 0 ? profit / Math.sqrt(varsum) : 0
+  };
+}
+
+function verdict(s) {
+  if (s.n < 30) return "Too few settled bets to say anything (" + s.n + " so far, and 100 or more is a better target).";
+  if (Math.abs(s.z) < 2) return "Not distinguishable from luck yet (luck score " + s.z.toFixed(1) + ").";
+  return s.z > 0
+    ? "Ahead by more than luck usually explains (luck score +" + s.z.toFixed(1) + "). Keep watching, because streaks fade."
+    : "Behind by more than luck usually explains (luck score " + s.z.toFixed(1) + ").";
+}
+
+function makeTable(headers) {
+  const box = PF.el("div", "tablebox");
+  const t = document.createElement("table");
+  const thead = document.createElement("thead");
+  const hr = document.createElement("tr");
+  headers.forEach(function (h) { hr.appendChild(PF.el("th", "", h)); });
+  thead.appendChild(hr);
+  const body = document.createElement("tbody");
+  t.appendChild(thead);
+  t.appendChild(body);
+  box.appendChild(t);
+  return { box: box, body: body };
+}
+
+function addRow(body, cells) {
+  const tr = document.createElement("tr");
+  cells.forEach(function (c) { tr.appendChild(typeof c === "string" ? PF.el("td", "", c) : c); });
+  body.appendChild(tr);
+}
+
+function renderBets(bets) {
+  const box = $("bets");
+  const notes = $("betnotes");
+  box.innerHTML = "";
+  notes.innerHTML = "";
+  const groups = GROUPS.map(function (g) { return { name: g[0], list: [] }; });
+  bets.forEach(function (b) {
+    for (let i = 0; i < GROUPS.length; i++) {
+      if (GROUPS[i][1](b)) { groups[i].list.push(b); return; }
+    }
+  });
+  const t = makeTable(["Group", "Settled", "Record", "Win rate", "Needs", "Profit", "Return", "Luck score", "Waiting"]);
+  const shown = [];
+  groups.forEach(function (g) {
+    if (!g.list.length) return;
+    const s = statsOf(g.list);
+    shown.push([g.name, s]);
+    addRow(t.body, [PF.el("td", "bet", g.name), String(s.n),
+      s.wins + "-" + s.losses + (s.pushes ? " +" + s.pushes + "P" : ""),
+      s.n ? pct(s.wins / s.n) : "-", s.be != null ? pct(s.be) : "-",
+      PF.el("td", s.profit >= 0 ? "good" : "bad", s.n ? PF.money(s.profit) : "-"),
+      s.ret != null ? pct(s.ret) : "-", s.n ? s.z.toFixed(1) : "-", String(s.pending)]);
+  });
+  if (!shown.length) {
+    box.appendChild(PF.el("div", "muted", "No bets logged yet."));
+    return;
+  }
+  box.appendChild(t.box);
+  shown.forEach(function (x) { notes.appendChild(PF.el("p", "muted", x[0] + ": " + verdict(x[1]))); });
+}
+
+function renderPred(label, r) {
+  const wrap = PF.el("div", "panel");
+  wrap.appendChild(PF.el("div", "bet", label));
+  if (!r.graded) {
+    wrap.appendChild(PF.el("div", "muted", r.total
+      ? r.total + " tracked, " + r.pending + " waiting, nothing graded yet."
+      : "Nothing tracked yet. On Today, use Track the slate."));
+    return wrap;
+  }
+  wrap.appendChild(PF.el("div", "muted", r.graded + " graded (" + r.pending + " waiting, " + r.void + " void). " +
+    "The model averaged " + pct(r.avg_model) + " and " + pct(r.hit_rate) + " actually happened. Brier score " +
+    r.brier.toFixed(4) + " (lower is better)."));
+  const off = r.bins.filter(function (b) { return b.n >= 30 && Math.abs(b.actual - b.model) >= 0.05; });
+  if (off.length) {
+    off.forEach(function (b) {
+      wrap.appendChild(PF.el("div", "warn", "When the model said " + Math.round(b.lo * 100) + "% to " +
+        Math.round(b.hi * 100) + "% (" + b.n + " rungs), it happened " + pct(b.actual) + " (" +
+        (b.actual >= b.model ? "+" : "") + ((b.actual - b.model) * 100).toFixed(1) + " points)."));
+    });
+  } else {
+    wrap.appendChild(PF.el("div", "good", "No range is off by 5 points or more so far (with at least 30 rungs)."));
+  }
+  if (r.vs_market) {
+    const v = r.vs_market;
+    let txt = "On " + v.n + " standard lines that had a market price: model " + v.model.toFixed(4) +
+      ", market " + v.market.toFixed(4) + ", average of both " + v.blend.toFixed(4) + " (lower is better). ";
+    if (v.n < 100) txt += "Too early to say which is better.";
+    else if (v.market <= v.model && v.market <= v.blend) txt += "The market scores best, so the model adds nothing beyond it so far.";
+    else if (v.blend < v.market && v.blend <= v.model) txt += "The average of the two scores best, so the model adds some information.";
+    else txt += "The model scores best, but treat a gap under 0.002 as a tie.";
+    wrap.appendChild(PF.el("div", "muted", txt));
+  }
+  if (r.priced) {
+    wrap.appendChild(PF.el("div", "muted", "Rungs where you entered FanDuel's price: " + r.priced.n + " graded, " +
+      (r.priced.profit >= 0 ? "+" : "-") + "$" + Math.abs(r.priced.profit).toFixed(2) + " at $1 each. " +
+      "A small sample proves nothing."));
+  }
+  return wrap;
+}
+
+function load() {
+  fetch("/bets").then(function (r) { return r.json(); }).then(renderBets);
+  const box = $("preds");
+  box.innerHTML = "";
+  [["NBA", "nba"], ["NFL", "nfl"]].forEach(function (l) {
+    const holder = PF.el("div");
+    box.appendChild(holder);
+    fetch("/projreport?league=" + l[1]).then(function (r) { return r.json(); })
+      .then(function (r) { holder.appendChild(renderPred(l[0], r)); });
+  });
+}
+
+$("grade").onclick = function () {
+  const btn = this;
+  btn.disabled = true;
+  $("gmsg").textContent = "Grading... this can take a minute.";
+  PF.post("/grade/all")
+    .then(function (res) {
+      if (!res.ok) { $("gmsg").textContent = "Error: " + res.error; return; }
+      const p = res.preds || {};
+      $("gmsg").textContent = "Bets settled: " + res.bets_changed + ". Predictions graded: " + (p.graded || 0) +
+        ", void " + (p.void || 0) + ", waiting " + (p.waiting || 0) +
+        (p.problems ? ", could not check " + p.problems : "") + ".";
+      load();
+    })
+    .catch(function (e) { $("gmsg").textContent = "Error: " + e.message; })
+    .finally(function () { btn.disabled = false; });
+};
+
+load();
+</script>
+</body>
+</html>

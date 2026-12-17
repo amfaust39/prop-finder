@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Today</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+  .step{display:flex;gap:12px;align-items:flex-start;margin:12px 0;padding-top:12px;border-top:1px solid var(--line)}
+  .num{background:#252a36;border-radius:50%;width:26px;height:26px;flex:none;text-align:center;line-height:26px;font-weight:bold;font-size:14px}
+  .stepbody{flex:1}
+  .steptitle{font-weight:bold;margin-bottom:3px}
+</style>
+</head>
+<body>
+<script src="/common.js"></script>
+<div class="wrap">
+  <h1>Today</h1>
+  <p class="muted" id="date"></p>
+  <div id="cards" class="cards"></div>
+  <div class="toolbar">
+    <button id="gradeall">Grade everything</button>
+    <span class="muted">settles your bets and the prediction log from final box scores. Use it the morning after games.</span>
+  </div>
+  <div id="gmsg" class="muted"></div>
+  <div id="leagues"></div>
+  <details class="panel">
+    <summary>The daily routine in one line</summary>
+    <p class="muted">Pull FanDuel's lines about an hour or two before games, look at the Picks page, track the
+      slate before tip-off, log the picks you want, and grade everything the next morning. Then check Results
+      once a week. Nothing here has been shown to beat FanDuel's prices yet, so treat the picks as an
+      experiment until Results says otherwise.</p>
+  </details>
+</div>
+
+<script>
+function $(id) { return document.getElementById(id); }
+
+const NAMES = { nba: "NBA", nfl: "NFL" };
+const HOURS = { nba: 12, nfl: 30 };
+const NOTES = {};
+let STATUS = null;
+
+$("date").textContent = new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+
+function ageInfo(updated) {
+  if (!updated) return { text: "none saved yet", warn: true };
+  const t = new Date(updated.replace(" ", "T")).getTime();
+  if (isNaN(t)) return { text: updated, warn: false };
+  const mins = Math.round((Date.now() - t) / 60000);
+  const text = mins < 90 ? mins + " minutes ago" : (Math.round(mins / 6) / 10) + " hours ago";
+  return { text: text, warn: mins > 120 };
+}
+
+function when(ms) {
+  return new Date(ms).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
+function setNote(key, el, text) {
+  NOTES[key] = text;
+  el.textContent = text;
+}
+
+function step(num, title, nodes) {
+  const row = PF.el("div", "step");
+  row.appendChild(PF.el("div", "num", String(num)));
+  const body = PF.el("div", "stepbody");
+  body.appendChild(PF.el("div", "steptitle", title));
+  nodes.forEach(function (n) { body.appendChild(n); });
+  row.appendChild(body);
+  return row;
+}
+
+function summarize(lg, box, btn) {
+  btn.disabled = true;
+  box.textContent = "Loading... this takes several seconds.";
+  fetch("/picksdata?league=" + lg)
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      box.innerHTML = "";
+      if (d.error) { box.textContent = d.error; return; }
+      const now = Date.now();
+      const rows = d.rows.filter(function (r) { return new Date(r.commence).getTime() > now; });
+      const counts = {};
+      rows.forEach(function (r) { counts[r.label] = (counts[r.label] || 0) + 1; });
+      const order = ["Strong lean", "Lean", "Slight lean", "Model view", "Check news", "Stale lines", "No bet"];
+      const line = order.filter(function (k) { return counts[k]; })
+        .map(function (k) { return k + " " + counts[k]; }).join(" | ");
+      box.appendChild(PF.el("div", "", line || "No rated lines for games that haven't started. Pull lines first."));
+      (d.news || []).forEach(function (n) {
+        box.appendChild(PF.el("div", "warn", "New injury news in " + n.game + " since your lines were pulled. Pull again."));
+      });
+      rows.filter(function (r) { return ["Strong lean", "Lean", "Slight lean"].indexOf(r.label) !== -1; })
+        .sort(function (a, b) { return b.edge - a.edge; }).slice(0, 5).forEach(function (r) {
+          box.appendChild(PF.el("div", "muted", r.label + ": " + r.player + " " + r.side + " " + r.line + " " +
+            r.stat.replace("_", " ") + " @ " + PF.american(r.odds) + " (" + (r.edge >= 0 ? "+" : "") +
+            (r.edge * 100).toFixed(1) + "%)"));
+        });
+    })
+    .catch(function (e) { box.textContent = "Error: " + e.message; })
+    .finally(function () { btn.disabled = false; });
+}
+
+function leagueCard(lg, info) {
+  const card = PF.el("div", "panel");
+  card.appendChild(PF.el("h2", "", NAMES[lg]));
+
+  const gl = PF.el("div", "muted");
+  if (info.schedule_error) {
+    gl.textContent = "Couldn't load the schedule: " + info.schedule_error;
+  } else if (!info.games.length) {
+    gl.textContent = "No upcoming games listed.";
+  } else {
+    gl.textContent = "Next: " + info.games.slice(0, 4).map(function (g) {
+      return g.game + " (" + when(new Date(g.commence).getTime()) + ")";
+    }).join("; ");
+  }
+  card.appendChild(gl);
+
+  // 1. pull lines
+  const age = ageInfo(info.lines_updated);
+  const sel = document.createElement("select");
+  [1, 2, 3, 4, 5, 6, 8].forEach(function (n) {
+    const o = document.createElement("option");
+    o.value = n;
+    o.textContent = n + (n === 1 ? " game" : " games");
+    if (n === 3) o.selected = true;
+    sel.appendChild(o);
+  });
+  const btn = PF.el("button", "", "Pull FanDuel lines");
+  const cost = PF.el("span", "muted", "");
+  const msg1 = PF.el("div", "muted", NOTES[lg + "1"] || "");
+  function costText() { cost.textContent = "about " + (Number(sel.value) * 3) + " credits"; }
+  sel.onchange = costText;
+  costText();
+  btn.onclick = function () {
+    const n = Number(sel.value);
+    if (!confirm("Pulling FanDuel lines for the next " + n + " games costs about " + (n * 3) + " credits. Continue?")) return;
+    btn.disabled = true;
+    setNote(lg + "1", msg1, "Pulling...");
+    PF.post("/picks/pull", { league: lg, games: n })
+      .then(function (res) {
+        if (!res.ok) { setNote(lg + "1", msg1, res.error); return; }
+        NOTES[lg + "1"] = "Pulled " + res.games + " games, " + res.lines + " lines" +
+          (res.cost != null ? ", " + res.cost + " credits" : "") +
+          (res.errors.length ? ". Problems: " + res.errors.join("; ") : "") + ".";
+        PF.refreshCredits();
+        load();
+      })
+      .catch(function (e) { setNote(lg + "1", msg1, "Error: " + e.message); })
+      .finally(function () { btn.disabled = false; });
+  };
+  const t1 = PF.el("div", age.warn ? "warn" : "muted",
+    "Lines pulled: " + age.text + " (" + info.lines_upcoming + " lines for games that haven't started)." +
+    (age.warn ? " Pull again before trusting any pick." : ""));
+  const bar1 = PF.el("div", "toolbar");
+  bar1.appendChild(sel);
+  bar1.appendChild(btn);
+  bar1.appendChild(cost);
+  card.appendChild(step(1, "Pull FanDuel's lines", [t1, bar1, msg1]));
+
+  // 2. review picks
+  const box2 = PF.el("div", "muted");
+  const btn2 = PF.el("button", "ghost", "Show a summary");
+  btn2.onclick = function () { summarize(lg, box2, btn2); };
+  const link = PF.el("a", "pill", "Open Picks");
+  link.href = "/picks?league=" + lg;
+  const bar2 = PF.el("div", "toolbar");
+  bar2.appendChild(btn2);
+  bar2.appendChild(link);
+  card.appendChild(step(2, "Review the picks",
+    [PF.el("div", "muted", "Rated picks for games that haven't started. Read the injury and news notes first."),
+     bar2, box2]));
+
+  // 3. track the slate
+  const btn3 = PF.el("button", "ghost", "Track the slate");
+  const msg3 = PF.el("div", "muted", NOTES[lg + "3"] || "");
+  btn3.onclick = function () {
+    if (!confirm("Track every rung for " + NAMES[lg] + " games starting within " + HOURS[lg] +
+      " hours? They are graded from box scores later. This takes a few seconds.")) return;
+    btn3.disabled = true;
+    setNote(lg + "3", msg3, "Tracking...");
+    PF.post("/proj/trackall", { league: lg })
+      .then(function (res) {
+        setNote(lg + "3", msg3, res.ok
+          ? "Tracked " + res.added + " new predictions (" + res.skipped + " were already tracked)."
+          : res.error);
+        load();
+      })
+      .catch(function (e) { setNote(lg + "3", msg3, "Error: " + e.message); })
+      .finally(function () { btn3.disabled = false; });
+  };
+  const bar3 = PF.el("div", "toolbar");
+  bar3.appendChild(btn3);
+  card.appendChild(step(3, "Track the slate before tip-off",
+    [PF.el("div", "muted", "Saves the model's chance for every rung of every player in games starting within " +
+      HOURS[lg] + " hours, with no filters, so the Results page can check whether the chances are honest."),
+     bar3, msg3]));
+
+  // 4. log picks, and what is waiting
+  const link4 = PF.el("a", "pill", "Open Picks to log");
+  link4.href = "/picks?league=" + lg;
+  const bar4 = PF.el("div", "toolbar");
+  bar4.appendChild(link4);
+  card.appendChild(step(4, "Log the picks you want",
+    [PF.el("div", "muted", "Paper bets keep their rating, so Results can compare Leans with Model views."), bar4,
+     PF.el("div", "muted", "Waiting on results: " + info.bets_pending + " bets, " + info.preds_pending +
+       " predictions (" + info.preds_graded + " graded so far).")]));
+  return card;
+}
+
+function render() {
+  const cards = $("cards");
+  cards.innerHTML = "";
+  [["Bets waiting on results", STATUS.bets_pending], ["Predictions waiting", STATUS.preds_pending]].forEach(function (c) {
+    const d = PF.el("div", "card");
+    d.appendChild(PF.el("div", "k", c[0]));
+    d.appendChild(PF.el("div", "v", String(c[1])));
+    cards.appendChild(d);
+  });
+  const box = $("leagues");
+  box.innerHTML = "";
+  ["nba", "nfl"].forEach(function (lg) { box.appendChild(leagueCard(lg, STATUS.leagues[lg])); });
+}
+
+function load() {
+  fetch("/todaydata")
+    .then(function (r) { return r.json(); })
+    .then(function (d) { STATUS = d; render(); })
+    .catch(function (e) { $("gmsg").textContent = "Error: " + e.message; });
+}
+
+$("gradeall").onclick = function () {
+  const btn = this;
+  btn.disabled = true;
+  $("gmsg").textContent = "Grading... this can take a minute.";
+  PF.post("/grade/all")
+    .then(function (res) {
+      if (!res.ok) { $("gmsg").textContent = "Error: " + res.error; return; }
+      const p = res.preds || {};
+      $("gmsg").textContent = "Bets settled: " + res.bets_changed + ". Predictions graded: " + (p.graded || 0) +
+        ", void " + (p.void || 0) + ", waiting " + (p.waiting || 0) +
+        (p.problems ? ", could not check " + p.problems : "") + ". See Results.";
+      load();
+    })
+    .catch(function (e) { $("gmsg").textContent = "Error: " + e.message; })
+    .finally(function () { btn.disabled = false; });
+};
+
+load();
+setInterval(function () { if (STATUS) render(); }, 60000);
+</script>
+</body>
+</html>

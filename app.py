@@ -13,6 +13,7 @@ import config
 import emailer
 import gamelines
 import picks
+import daily
 import projlog
 import props_explore
 import props_finder
@@ -267,6 +268,7 @@ def add_parlay(data):
         "ev": ev,
             "rating": data.get("rating"),
             "score": data.get("score"),
+            "src": data.get("src"),
         "actual": None,
         "status": "pending",
         "legs": clean,
@@ -342,6 +344,7 @@ def add_bet(data):
             "ev": ev,
             "rating": data.get("rating"),
             "score": data.get("score"),
+            "src": data.get("src"),
             "actual": None,
             "status": "pending",
         }
@@ -490,6 +493,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, gamelines.read_static("picks.html"), "text/html; charset=utf-8")
         elif url.path == "/picksdata":
             self.send_json(picks.build(league))
+        elif url.path == "/today":
+            self.send(200, gamelines.read_static("today.html"), "text/html; charset=utf-8")
+        elif url.path == "/results":
+            self.send(200, gamelines.read_static("results.html"), "text/html; charset=utf-8")
+        elif url.path == "/todaydata":
+            self.send_json(daily.status())
         elif url.path == "/projections":
             self.send(200, gamelines.read_static("projections.html"), "text/html; charset=utf-8")
         elif url.path == "/projdata":
@@ -558,6 +567,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(gamelines.refresh(data.get("league", "ncaab")))
         elif path == "/lines/log":
             self.send_json(gamelines.log_bet(data))
+        elif path == "/grade/all":
+            self.send_json(daily.grade_everything())
+        elif path == "/proj/trackall":
+            self.send_json(daily.track_all(data.get("league", "nba")))
         elif path == "/picks/pull":
             self.send_json(picks.pull(data.get("league", "nba"), data.get("games", 3)))
         elif path == "/proj/track":
@@ -575,7 +588,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    url = f"http://localhost:{PORT}"
+    url = f"http://localhost:{PORT}/today"
     open_browser = "--no-browser" not in sys.argv
     try:
         server = HTTPServer(("127.0.0.1", PORT), Handler)

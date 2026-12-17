@@ -74,11 +74,12 @@ const PF = {
   nav.style.margin = "-" + pad + "px -" + pad + "px 18px";
 
   const brand = PF.el("a", "pf-brand", "Prop Finder");
-  brand.href = "/projections";
+  brand.href = "/today";
   nav.appendChild(brand);
   const here = location.pathname === "/" ? "/projections" : location.pathname;
-  [["/projections", "Projections", ""], ["/picks", "Picks", ""], ["/lines", "Game lines", ""],
-   ["/mybets", "My bets", ""], ["/board", "Hit-rate board", "dim"], ["/pricecheck", "Price check", "dim"]
+  [["/today", "Today", ""], ["/projections", "Projections", ""], ["/picks", "Picks", ""],
+   ["/lines", "Game lines", ""], ["/mybets", "My bets", ""], ["/results", "Results", ""],
+   ["/board", "Hit-rate board", "dim"], ["/pricecheck", "Price check", "dim"]
   ].forEach(function (l) {
     const a = PF.el("a", (here === l[0] ? "on " : "") + l[2], l[1]);
     a.href = l[0];
