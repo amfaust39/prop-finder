@@ -182,6 +182,7 @@ def project_player(h, opp, tables, params, event_id, name, market):
             "mu": mu,
             "avg10": mean(vals[:10]),
             "opp_factor": of,
+            "tail": {str(k): round(tail[k], 4) for k in range(1, cfg["kmax"] + 1) if 0.005 <= tail[k] <= 0.995},
             "ladder": [{"k": k, "p": tail[k], "odds": amer(tail[k])}
                        for k in cfg["rungs"] if 0.02 <= tail[k] <= 0.98],
         }

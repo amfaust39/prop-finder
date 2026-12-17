@@ -62,6 +62,7 @@ const GROUPS = [
   { name: "Picks: model views (rests on the model beating the market)", test: function (b) {
     return b.src === "picks" && b.rating === "Model view"; } },
   { name: "Picks: other ratings", test: function (b) { return b.src === "picks"; } },
+  { name: "Alternates (FanDuel's alternate rungs)", test: function (b) { return b.src === "alts"; } },
   { name: "Hit-rate board bets (the older rating formula)", older: true, test: function (b) { return !!b.rating; } },
   { name: "Bets without a rating (your own, parlays, game lines)", test: function () { return true; } }
 ];

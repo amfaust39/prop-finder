@@ -63,6 +63,7 @@
         </select></label>
       <label class="row"><input type="checkbox" id="nba" checked> NBA</label>
       <label class="row"><input type="checkbox" id="nfl" checked> NFL</label>
+      <label class="row"><input type="checkbox" id="alts"> Include alternate rungs (needs a pull on the Alternates tab)</label>
       <label class="row"><input type="checkbox" id="skiphist" checked> Skip legs his history disagrees with</label>
       <button id="go">Build parlays</button>
     </div>
@@ -150,7 +151,7 @@ $("go").onclick = function () {
     target: Number($("target").value), tol: Number($("tol").value),
     min_legs: Number($("minlegs").value), max_legs: Number($("maxlegs").value),
     pool: $("pool").value, per_game: Number($("pergame").value),
-    leagues: leagues, skip_hist: $("skiphist").checked
+    leagues: leagues, skip_hist: $("skiphist").checked, alts: $("alts").checked
   }).then(function (r) {
     $("go").disabled = false;
     if (r.error && !r.combos) { $("msg").textContent = r.error; return; }

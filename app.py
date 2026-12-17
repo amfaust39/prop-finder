@@ -16,6 +16,7 @@ import picks
 import daily
 import picksmail
 import parlay
+import alternates
 import projlog
 import streaks
 import projmail
@@ -497,6 +498,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, gamelines.read_static("parlay.html"), "text/html; charset=utf-8")
         elif url.path == "/streaks":
             self.send(200, gamelines.read_static("streaks.html"), "text/html; charset=utf-8")
+        elif url.path == "/alts":
+            self.send(200, gamelines.read_static("alts.html"), "text/html; charset=utf-8")
+        elif url.path == "/altsdata":
+            self.send_json(alternates.build(league))
         elif url.path == "/picks":
             self.send(200, gamelines.read_static("picks.html"), "text/html; charset=utf-8")
         elif url.path == "/picksdata":
@@ -585,6 +590,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(parlay.build(data))
         elif path == "/streaks/build":
             self.send_json(streaks.build(data))
+        elif path == "/alts/pull":
+            self.send_json(alternates.pull(data.get("league", "nba"), data.get("games", 1)))
         elif path == "/picks/pull":
             self.send_json(picks.pull(data.get("league", "nba"), data.get("games", 3)))
         elif path == "/proj/track":

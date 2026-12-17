@@ -3,6 +3,7 @@ lands near a target payout, ranked by the model's combined chance.
 
 Research output, not betting advice. Parlays multiply every leg's fee and every
 error in the estimates, so the page shows the combined chance next to the price."""
+from collections import defaultdict
 from datetime import datetime, timezone
 
 
@@ -69,6 +70,16 @@ def pool_from_rows(rows, league, min_rank=3, skip_history_disagrees=True,
         legs.append(leg)
     legs.sort(key=lambda l: l["edge"], reverse=True)
     return legs[:max_pool]
+
+
+def limit_per_player(legs, n=2):
+    """Alternate rungs come in ladders, so keep each player's best few."""
+    count, out = defaultdict(int), []
+    for l in sorted(legs, key=lambda l: l["edge"], reverse=True):
+        if count[(l["league"], l["player"])] < n:
+            count[(l["league"], l["player"])] += 1
+            out.append(l)
+    return out
 
 
 def search(legs, target_dec, tol=0.15, min_legs=2, max_legs=6, per_game=1, top=10):
@@ -150,6 +161,7 @@ def build(params):
     min_rank = {"leans": 3, "slight": 2, "models": 1.5}.get(params.get("pool", "leans"), 3)
     leagues = [l for l in params.get("leagues", ["nba", "nfl"]) if l in ("nba", "nfl")]
     skip_hist = bool(params.get("skip_hist", True))
+    include_alts = bool(params.get("alts"))
 
     legs, notes, lines_updated = [], [], {}
     for lg in leagues:
@@ -159,10 +171,15 @@ def build(params):
             continue
         lines_updated[lg] = data.get("lines_updated")
         legs += pool_from_rows(data["rows"], lg, min_rank, skip_hist)
+        if include_alts:
+            try:
+                import alternates
+                legs += pool_from_rows(alternates.rows(lg), lg, min_rank, False)
+            except Exception as e:
+                notes.append("%s: could not add alternate rungs (%s)." % (lg.upper(), e))
         for n in data.get("news") or []:
             notes.append("%s: new injury news in %s since your lines were pulled. Those picks are left out." % (lg.upper(), n["game"]))
-    legs.sort(key=lambda l: l["edge"], reverse=True)
-    legs = legs[:MAX_POOL]
+    legs = limit_per_player(legs)[:MAX_POOL]
     result = {"pool": len(legs), "notes": notes, "lines_updated": lines_updated,
               "target": target, "combos": [], "capped": False}
     if len(legs) < min_legs:
