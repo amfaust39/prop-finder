@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Streaks</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+  .ctl{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:flex-end;margin-top:10px}
+  .ctl label{display:flex;flex-direction:column;font-size:13px;color:#8b93a7;gap:4px}
+  .ctl label.row{flex-direction:row;align-items:center;gap:6px}
+  .big{font-size:22px;font-weight:bold}
+  .chip{display:inline-block;padding:2px 8px;border-radius:10px;background:#252a36;color:#d7dbe6;font-size:12px;margin:2px 4px 2px 0}
+  .warn{color:#e0b050}
+  .good{color:#4ade80}
+  tr.s td{vertical-align:top}
+</style>
+</head>
+<body>
+<script src="/common.js"></script>
+<div class="wrap">
+  <h1>Prop streaks</h1>
+  <div class="panel">
+    <b>How to read this</b>
+    <div class="muted" style="margin-top:6px">
+      A streak is the number of games in a row a player has reached a number, counting the games he played.
+      Each player shows the highest number he has reached for at least your minimum, with the longer streaks at
+      lower numbers as small chips. <b>A streak describes the past.</b> It doesn't make the next game more likely
+      to hit, and books price streaks in too. Use this to find players to look into, then check the Picks and
+      Projections pages for the chance and the price.
+    </div>
+  </div>
+  <div class="panel">
+    <div class="ctl">
+      <label>Sport
+        <select id="league"><option value="nba">NBA</option><option value="nfl">NFL</option></select></label>
+      <label>Stat
+        <select id="stat"></select></label>
+      <label>Streak of at least
+        <input id="minlen" type="number" min="2" max="40" value="5" style="width:80px"></label>
+      <label class="row"><input type="checkbox" id="tonight"> Only players with a FanDuel line saved</label>
+      <button id="go">Show streaks</button>
+    </div>
+    <div id="msg" class="muted" style="margin-top:8px"></div>
+  </div>
+  <div id="notes"></div>
+  <div class="panel" style="padding:0;overflow-x:auto">
+    <table>
+      <thead><tr><th>Player</th><th>Streak</th><th>This season</th><th>Last 10 avg</th><th>FanDuel line saved</th></tr></thead>
+      <tbody id="body"></tbody>
+    </table>
+  </div>
+  <p class="muted" style="margin-top:20px">Research output, not betting advice. Any bet can lose, and lines move.
+    Confirm the player is active and the price at the sportsbook before betting.</p>
+</div>
+<script>
+const $ = function (id) { return document.getElementById(id); };
+const STATS = {
+  nba: [["all", "All stats"], ["points", "Points"], ["rebounds", "Rebounds"], ["assists", "Assists"], ["threes", "3-pointers made"]],
+  nfl: [["all", "All stats"], ["pass_yds", "Passing yards"], ["rush_yds", "Rushing yards"], ["reception_yds", "Receiving yards"], ["receptions", "Receptions"]]
+};
+const NICE = { points: "points", rebounds: "rebounds", assists: "assists", threes: "threes", pass_yds: "passing yards",
+               rush_yds: "rushing yards", reception_yds: "receiving yards", receptions: "receptions" };
+
+function fillStats() {
+  const sel = $("stat");
+  sel.innerHTML = "";
+  STATS[$("league").value].forEach(function (s) {
+    const o = document.createElement("option"); o.value = s[0]; o.textContent = s[1]; sel.appendChild(o);
+  });
+  $("minlen").value = $("league").value === "nba" ? 5 : 3;
+}
+$("league").onchange = fillStats;
+fillStats();
+
+function render(r) {
+  const body = $("body");
+  body.innerHTML = "";
+  r.rows.forEach(function (x) {
+    const tr = PF.el("tr", "s");
+    const c1 = PF.el("td");
+    c1.appendChild(PF.el("div", "", x.player));
+    c1.appendChild(PF.el("div", "muted", x.team + ", last game " + x.last_game + (x.days_since > 4 ? " (" + x.days_since + " days ago)" : "")));
+    if (x.min_flag) c1.appendChild(PF.el("div", "warn", x.min_flag));
+    tr.appendChild(c1);
+
+    const c2 = PF.el("td");
+    c2.appendChild(PF.el("div", "big", x.streak + " games"));
+    c2.appendChild(PF.el("div", "", x.k + "+ " + (NICE[x.stat] || x.stat)));
+    if (x.crosses_seasons) c2.appendChild(PF.el("div", "muted", "runs back into last season"));
+    if (x.ladder && x.ladder.length > 1) {
+      const w = PF.el("div");
+      x.ladder.slice().reverse().forEach(function (l) { w.appendChild(PF.el("span", "chip", l.k + "+ for " + l.n)); });
+      c2.appendChild(w);
+    }
+    tr.appendChild(c2);
+
+    tr.appendChild(PF.el("td", "", x.season_hits + " of " + x.season_n));
+    tr.appendChild(PF.el("td", "", String(x.avg10)));
+
+    const c5 = PF.el("td");
+    if (x.tonight) {
+      const t = x.tonight;
+      c5.appendChild(PF.el("div", "", t.side + " " + t.line + " at " + PF.american(t.odds)));
+      c5.appendChild(PF.el("div", "muted", t.game));
+      c5.appendChild(PF.el("div", "muted", "Picks rating: " + t.label));
+    } else {
+      c5.appendChild(PF.el("span", "muted", "none saved"));
+    }
+    tr.appendChild(c5);
+    body.appendChild(tr);
+  });
+}
+
+$("go").onclick = function () {
+  $("go").disabled = true;
+  $("msg").textContent = "Loading... NFL and the first NBA load can take a minute.";
+  $("notes").innerHTML = "";
+  PF.post("/streaks/build", {
+    league: $("league").value, stat: $("stat").value, min_len: Number($("minlen").value),
+    tonight_only: $("tonight").checked
+  }).then(function (r) {
+    $("go").disabled = false;
+    if (r.error) { $("msg").textContent = r.error; $("body").innerHTML = ""; return; }
+    $("msg").textContent = r.n_total + " streaks found" + (r.n_total > r.rows.length ? ", showing the longest " + r.rows.length : "") +
+      (r.lines_pulled ? ". FanDuel lines pulled " + r.lines_pulled + "." : ".");
+    (r.notes || []).forEach(function (n) {
+      const d = PF.el("div", "panel"); d.appendChild(PF.el("div", "muted", n)); $("notes").appendChild(d);
+    });
+    render(r);
+  }).catch(function (e) { $("go").disabled = false; $("msg").textContent = "Something went wrong: " + e; });
+};
+</script>
+</body>
+</html>

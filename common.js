@@ -77,7 +77,7 @@ const PF = {
   brand.href = "/today";
   nav.appendChild(brand);
   const here = location.pathname === "/" ? "/projections" : location.pathname;
-  [["/today", "Today", ""], ["/projections", "Projections", ""], ["/picks", "Picks", ""], ["/parlay", "Parlays", ""],
+  [["/today", "Today", ""], ["/projections", "Projections", ""], ["/picks", "Picks", ""], ["/parlay", "Parlays", ""], ["/streaks", "Streaks", ""],
    ["/lines", "Game lines", ""], ["/mybets", "My bets", ""], ["/results", "Results", ""],
    ["/pricecheck", "Price check", "dim"]
   ].forEach(function (l) {

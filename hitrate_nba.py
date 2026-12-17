@@ -87,7 +87,7 @@ def load_league_log(season, max_age_hours):
             timeout=120,
         ).get_normalized_dict()
         rows = data.get("LeagueGameLog") or next(iter(data.values()), [])
-        rows = [{k: r.get(k) for k in KEEP} for r in rows]
+        rows = [{k: r.get(k) for k in list(KEEP) + ["FG3M"]} for r in rows]
         with open(path, "w") as f:
             json.dump({"time": time.time(), "rows": rows}, f)
         return rows, None
