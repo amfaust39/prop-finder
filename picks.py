@@ -9,10 +9,11 @@ import props_finder
 SPORT = {"nba": "basketball_nba", "nfl": "americanfootball_nfl"}
 RANK = {"Strong lean": 4, "Lean": 3, "Slight lean": 2, "Model view": 1.5,
         "Check news": 1, "Stale lines": 1, "No bet": 0}
-BLEND = 0.5        # share of the model in the blended chance
-GAP_WARN = 0.08    # model and market this far apart gets a warning
-GAP_CAP = 0.09     # this far apart: it can't be a Strong lean
-GAP_CHECK = 0.12   # this far apart: don't rate it, ask for a news check
+BLEND = 0.5            # share of the model in the blended chance
+GAP_WARN = 0.08        # model and market this far apart gets a warning
+GAP_CAP = 0.09         # this far apart: it can't be a Strong lean
+GAP_CHECK = 0.12       # this far apart: don't rate it, ask for a news check
+STRONG_MARKET = 0.03   # a Strong lean needs FanDuel to beat the market's own price by this much alone
 MAX_GAMES = 8
 
 
@@ -137,7 +138,7 @@ def rate(edge, has_market, gap, edge_market):
     if edge_market < 0:
         # FanDuel's price is worse than the market's own fair price, so this rests on the model
         return "Model view" if edge >= 0.02 else "No bet"
-    if edge >= 0.06 and gap < GAP_CAP:
+    if edge >= 0.06 and gap < GAP_CAP and edge_market >= STRONG_MARKET:
         return "Strong lean"
     if edge >= 0.035:
         return "Lean"
@@ -211,6 +212,49 @@ def make_row(g, p, s, name, st, m, line_info):
     }
 
 
+# ---------- the old hit-rate board's numbers, now shown inside each pick ----------
+
+def history_index(league, norm):
+    if league == "nba":
+        import hitrate_nba
+        board = hitrate_nba.build_board()
+    else:
+        import hitrate
+        board = hitrate.build_board("nfl")
+    out = {}
+    for r in board.get("rows", []):
+        try:
+            out[(norm(r["player"]), r["market"], float(r["line"]))] = r
+        except Exception:
+            continue
+    return out
+
+
+def attach_history(row, hist_rows, norm):
+    h = hist_rows.get((norm(row["player"]), row["stat"], row["line"]))
+    if not h or h.get("side") in (None, "-") or not h.get("l10_n"):
+        return
+    same = h["side"] == row["side"]
+    n = h["l10_n"]
+    hits = h["l10_hits"] if same else n - h["l10_hits"]
+    sn = h.get("season_n") or 0
+    sh = h.get("season_hits")
+    season_hits = None
+    if sn and sh is not None:
+        season_hits = sh if same else sn - sh
+    row["hist"] = {
+        "l10_hits": hits, "l10_n": n, "season_hits": season_hits, "season_n": sn,
+        "avg10": h.get("avg10"), "min_l5": h.get("min_l5"), "min_season": h.get("min_season"),
+        "rest": h.get("rest_text"), "from_last": h.get("from_last") or 0,
+        "missed": h.get("no_stat_games") or h.get("missed_games") or 0,
+    }
+    frac = hits / n
+    if frac >= 0.7:
+        row["why"].insert(1, [f"history agrees: {row['side']} in {hits} of his last {n}", False])
+    elif frac <= 0.3:
+        row["why"].insert(1, [f"history disagrees: only {hits} of his last {n} went {row['side']}", True])
+
+
 def build(league):
     if league not in SPORT:
         return {"error": "Unknown sport."}
@@ -233,6 +277,11 @@ def build(league):
         data = engine.build()
     except Exception as e:
         return {"error": str(e)}
+
+    try:
+        hist_rows = history_index(league, norm)
+    except Exception:
+        hist_rows = {}
 
     board = load_board(league)
     lines = board.get("lines", [])
@@ -280,13 +329,15 @@ def build(league):
                 name = names.get(s, s)
                 row = make_row(g, p, s, name, st, m,
                                idx.get((g["event_id"], norm(p["name"]), name)))
-                if row and g["event_id"] in news_events and RANK.get(row["label"], 0) >= 1.5:
+                if not row:
+                    continue
+                attach_history(row, hist_rows, norm)
+                if g["event_id"] in news_events and RANK.get(row["label"], 0) >= 1.5:
                     row["label"] = "Stale lines"
                     row["why"].insert(0, ["injury news since your lines were pulled: " +
                                           "; ".join(news_events[g["event_id"]]) +
                                           ". Pull the lines again before trusting this.", True])
-                if row:
-                    rows.append(row)
+                rows.append(row)
 
     notes = list(data.get("notes", []))
     if not lines:

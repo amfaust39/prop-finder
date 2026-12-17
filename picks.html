@@ -11,6 +11,8 @@
   .tag.slight{background:#713f12;color:#fde68a}
   .tag.model{background:#1e3a5f;color:#cfe3ff}
   .tag.news{background:#4c1d95;color:#ddd6fe}
+  tr.grp td{background:#12151b;font-weight:bold;padding-top:14px}
+  tr.grp td span{font-weight:normal;color:#8b93a7;font-size:13px;margin-left:8px}
 </style>
 </head>
 <body>
@@ -18,27 +20,35 @@
 <div class="wrap">
   <h1 id="title">Picks</h1>
   <div class="toolbar" id="leagues"></div>
-  <p class="muted">FanDuel's standard lines, rated by the projection model and the other sportsbooks'
-    prices. These are leads to check, not sure things. Confirm the price in the FanDuel app before
-    betting.</p>
+  <div class="panel">
+    <b>How to read this in 20 seconds</b>
+    <div class="muted" style="margin-top:6px">
+      <b>Leans</b> (green) are the picks to look at first: FanDuel is paying more than the other sportsbooks'
+      fair price, and the model agrees. <b>Model views</b> (blue) are an experiment: the model likes them, but
+      FanDuel's price isn't better than the market's, so they only pay off if the model really beats the market.
+      Purple means check the news first. The edge is the profit you'd expect per $1 if the estimates are right.
+      Click a row for the reasons, including how he's done lately.
+    </div>
+  </div>
   <details class="panel">
     <summary>How the ratings work</summary>
     <p class="muted">For each FanDuel line, the model gives a chance for the Over, and the other books'
       prices (with their fees removed) give the market's fair chance. The edge uses the average of the
       two, and the better side is picked.</p>
-    <p class="muted"><b>Strong lean, Lean and Slight lean</b> need two things: FanDuel's price must be at
-      least as good as the market's own fair price (the old price-check kind of edge), and the model
-      must agree. A Slight lean needs about +2% on the blend, a Lean +3.5%, and a Strong lean +6% with
-      the model and market within 9 points of each other.</p>
+    <p class="muted"><b>Strong lean, Lean and Slight lean</b> need FanDuel's price to be at least as good as
+      the market's own fair price (the old price-check kind of edge), and the model must agree. A Slight lean
+      needs about +2% on the blend, a Lean +3.5%, and a Strong lean +6% with the model and market within 9
+      points of each other, and FanDuel's price beating the market's fair price by at least 3% on its own.</p>
     <p class="muted"><b>Model view</b> means the model likes the pick but FanDuel's price is not better
       than the market's fair price, or too few books price the line. It rests on the model beating the
-      market, which hasn't been shown yet. Model views are tracked separately in your results, so the
-      record will say whether they are worth anything. <b>Check news</b> means the model and market are
-      12 or more points apart, which usually means one of them is missing news, so it isn't rated.</p>
+      market, which hasn't been shown yet. Model views are tracked separately in Results, so the record will
+      say whether they are worth anything. <b>Check news</b> means the model and market are 12 or more points
+      apart, which usually means one of them is missing news, so it isn't rated. <b>Stale lines</b> means
+      injury news appeared after the lines were pulled.</p>
     <p class="muted">An injury listing or a minutes change against the pick lowers it one level. Players
-      listed Out are hidden. Nothing here has been tested against betting prices, so the cutoffs are
-      guesses. Logging a pick saves a paper bet to My bets (graded for profit) and a prediction to the
-      Projections track record (graded for accuracy).</p>
+      listed Out are hidden. The "history" notes come from his last 10 games and don't change the rating.
+      Nothing here has been tested against betting prices, so the cutoffs are guesses. Logging a pick saves a
+      paper bet to My bets (graded for profit) and a prediction to the Projections track record.</p>
   </details>
   <div class="toolbar">
     <select id="games">
@@ -56,11 +66,12 @@
     <select id="mode">
       <option value="leans">Leans (Slight lean or better)</option>
       <option value="model" selected>Leans + model views</option>
-      <option value="news">Leans + model views + check news</option>
+      <option value="news">Leans + model views + look closer</option>
       <option value="all">Everything</option>
     </select>
     <input type="text" id="search" placeholder="Search a player">
     <button id="logleans" class="ghost">Paper-log all rated picks ($1 each)</button>
+    <button id="emailpicks" class="ghost">Email these picks</button>
   </div>
   <div class="tablebox">
     <table>
@@ -99,6 +110,13 @@ function signedPct(x) { return (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%";
 function tagClass(l) {
   return { "Strong lean": "strong", "Lean": "lean", "Slight lean": "slight",
            "Model view": "model", "Check news": "news", "Stale lines": "news" }[l] || "";
+}
+
+function groupOf(label) {
+  if (RANK[label] >= 2) return ["Leans", "FanDuel's price beats the market's, and the model agrees"];
+  if (label === "Model view") return ["Model views", "the model likes these, but FanDuel's price isn't better than the market's (an experiment)"];
+  if (RANK[label] >= 1) return ["Look closer first", "injury news, or the model and market disagree a lot"];
+  return ["No bet", ""];
 }
 
 function startMs(r) {
@@ -171,6 +189,13 @@ $("logleans").onclick = async function () {
   $("msg").textContent = "Logged " + ok + " paper bets" + (skipped ? " (" + skipped + " skipped, already logged)" : "") + ".";
 };
 
+$("emailpicks").onclick = function () {
+  $("msg").textContent = "Sending email...";
+  PF.post("/email/picks", { kind: "rated", league: LEAGUE })
+    .then(function (res) { $("msg").textContent = res.ok ? res.message : "Email failed: " + res.error; })
+    .catch(function (e) { $("msg").textContent = "Email failed: " + e.message; });
+};
+
 function showNews() {
   const box = $("newsbox");
   box.innerHTML = "";
@@ -192,7 +217,19 @@ function render() {
   const list = visible();
   list.sort(function (a, b) { return (RANK[b.label] - RANK[a.label]) || (b.edge - a.edge); });
 
+  let lastGroup = null;
   list.forEach(function (r) {
+    const grp = groupOf(r.label);
+    if (grp[0] !== lastGroup) {
+      lastGroup = grp[0];
+      const gr = PF.el("tr", "grp");
+      const gd = PF.el("td", "", grp[0]);
+      gd.colSpan = 6;
+      if (grp[1]) gd.appendChild(PF.el("span", "", grp[1]));
+      gr.appendChild(gd);
+      body.appendChild(gr);
+    }
+
     const k = key(r);
     const tr = PF.el("tr", "row");
 
@@ -250,6 +287,21 @@ function render() {
           (r.edge_market != null ? signedPct(r.edge_market) + " on the market alone" : "no market check"), false],
         ["Books", r.books_used + " other books on this line", r.books_used < 3]
       ];
+      const h = r.hist;
+      if (h) {
+        pairs.push(["Last 10 games", "went " + r.side + " in " + h.l10_hits + " of " + h.l10_n +
+          (h.from_last ? " (" + h.from_last + " from last season)" : "") +
+          (h.avg10 != null ? ", averaging " + h.avg10 + " against a line of " + r.line : ""), false]);
+        if (h.season_n) {
+          pairs.push(["This season", (h.season_hits != null ? h.season_hits + " of " + h.season_n + " games went " + r.side : h.season_n + " games") +
+            (h.missed ? ", and he has no stats in " + h.missed + " of his team's games" : ""), false]);
+        }
+        if (h.min_l5 != null && h.min_season != null) {
+          pairs.push(["Minutes", "last 5 games " + h.min_l5 + " vs " + h.min_season + " season average",
+            h.min_l5 < 0.85 * h.min_season || h.min_l5 > 1.15 * h.min_season]);
+        }
+        if (h.rest) pairs.push(["Rest", h.rest, h.rest === "Back-to-back"]);
+      }
       r.why.forEach(function (w) { pairs.push(["Why", w[0], w[1]]); });
       pairs.push(["Suggested real stake", "$" + stakeOf(r).toFixed(2) +
         " (a quarter of the Kelly amount, capped at 0.5% of your bankroll). Paper bets default to $1.", false]);

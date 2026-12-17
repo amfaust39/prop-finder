@@ -61,6 +61,7 @@
         <option value="long">Long shots (under 15%)</option>
       </select>
       <button id="trackall" class="ghost">Track everything shown</button>
+      <button id="emailproj" class="ghost">Email this view</button>
       <span id="msg" class="muted"></span>
     </div>
     <div id="info" class="muted">Loading... this can take several seconds.</div>
@@ -294,6 +295,21 @@ function render() {
 
 ["statfilter", "rangefilter"].forEach(function (id) { $(id).onchange = render; });
 $("search").oninput = render;
+
+$("emailproj").onclick = function () {
+  const btn = this;
+  btn.disabled = true;
+  $("msg").textContent = "Sending email... this can take several seconds.";
+  PF.post("/email/projections", {
+    league: LEAGUE,
+    stat: $("statfilter").value,
+    range: $("rangefilter").value,
+    search: $("search").value.trim()
+  })
+    .then(function (res) { $("msg").textContent = res.ok ? res.message : "Email failed: " + res.error; })
+    .catch(function (e) { $("msg").textContent = "Email failed: " + e.message; })
+    .finally(function () { btn.disabled = false; });
+};
 
 $("trackall").onclick = function () {
   if (!DATA || DATA.error) return;

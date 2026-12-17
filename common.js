@@ -79,7 +79,7 @@ const PF = {
   const here = location.pathname === "/" ? "/projections" : location.pathname;
   [["/today", "Today", ""], ["/projections", "Projections", ""], ["/picks", "Picks", ""],
    ["/lines", "Game lines", ""], ["/mybets", "My bets", ""], ["/results", "Results", ""],
-   ["/board", "Hit-rate board", "dim"], ["/pricecheck", "Price check", "dim"]
+   ["/pricecheck", "Price check", "dim"]
   ].forEach(function (l) {
     const a = PF.el("a", (here === l[0] ? "on " : "") + l[2], l[1]);
     a.href = l[0];

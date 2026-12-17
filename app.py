@@ -15,6 +15,7 @@ import gamelines
 import picks
 import daily
 import projlog
+import projmail
 import props_explore
 import props_finder
 from config import LEAGUES
@@ -567,6 +568,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(gamelines.refresh(data.get("league", "ncaab")))
         elif path == "/lines/log":
             self.send_json(gamelines.log_bet(data))
+        elif path == "/email/projections":
+            self.send_json(projmail.run(str(data.get("league", "nba")), str(data.get("stat", "all")), str(data.get("range", "all")), str(data.get("search", ""))))
         elif path == "/grade/all":
             self.send_json(daily.grade_everything())
         elif path == "/proj/trackall":
