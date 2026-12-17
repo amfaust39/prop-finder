@@ -1,0 +1,180 @@
+"""Parlay builder: finds combinations of your rated picks whose combined price
+lands near a target payout, ranked by the model's combined chance.
+
+Research output, not betting advice. Parlays multiply every leg's fee and every
+error in the estimates, so the page shows the combined chance next to the price."""
+from datetime import datetime, timezone
+
+
+MAX_POOL = 28            # most legs the search will consider
+NODE_LIMIT = 1500000     # safety stop for the search
+RANK = {"Strong lean": 4, "Lean": 3, "Slight lean": 2, "Model view": 1.5}
+
+
+def american_to_decimal(a):
+    a = float(a)
+    return 1 + a / 100 if a > 0 else 1 + 100 / abs(a)
+
+
+def decimal_to_american(d):
+    if d >= 2:
+        return "+%d" % round((d - 1) * 100)
+    return "-%d" % round(100 / (d - 1))
+
+
+def _parse(t):
+    try:
+        return datetime.fromisoformat(str(t).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def leg_from_row(r, league):
+    """Turn one Picks row into a parlay leg with three chances for its side."""
+    odds = float(r["odds"])
+    p_blend = float(r["p_side"])
+    p_model = (1 + float(r["edge_model"])) / odds
+    p_market = None
+    if r.get("edge_market") is not None:
+        p_market = (1 + float(r["edge_market"])) / odds
+    hist = r.get("hist") or {}
+    hist_frac = None
+    if hist.get("l10_n"):
+        hist_frac = hist["l10_hits"] / hist["l10_n"]
+    return {
+        "league": league, "player": r["player"], "stat": r["stat"], "side": r["side"],
+        "line": r["line"], "odds": odds, "game": r["game"], "event_id": r["event_id"],
+        "commence": r["commence"], "label": r["label"], "edge": r["edge"],
+        "p_blend": p_blend, "p_model": p_model, "p_market": p_market,
+        "hist_frac": hist_frac, "hist": hist or None,
+        "warnings": [w[0] for w in r.get("why", []) if len(w) > 1 and w[1]],
+    }
+
+
+def pool_from_rows(rows, league, min_rank=3, skip_history_disagrees=True,
+                   max_pool=MAX_POOL, now=None):
+    now = now or datetime.now(timezone.utc)
+    legs = []
+    for r in rows:
+        if RANK.get(r.get("label"), 0) < min_rank:
+            continue
+        start = _parse(r.get("commence"))
+        if start is not None and start <= now:
+            continue
+        if float(r.get("p_side", 0)) <= 0 or float(r.get("odds", 0)) <= 1:
+            continue
+        leg = leg_from_row(r, league)
+        if skip_history_disagrees and leg["hist_frac"] is not None and leg["hist_frac"] <= 0.3:
+            continue
+        legs.append(leg)
+    legs.sort(key=lambda l: l["edge"], reverse=True)
+    return legs[:max_pool]
+
+
+def search(legs, target_dec, tol=0.15, min_legs=2, max_legs=6, per_game=1, top=10):
+    """Every combination (up to the node limit) whose product of decimal odds is
+    within tol of the target, one leg per player and at most per_game per game."""
+    lo, hi = target_dec * (1 - tol), target_dec * (1 + tol)
+    legs = sorted(legs, key=lambda l: l["odds"])
+    n = len(legs)
+    found, nodes = [], [0]
+
+    def go(start, chosen, prod, games):
+        if nodes[0] > NODE_LIMIT:
+            return
+        nodes[0] += 1
+        if len(chosen) >= min_legs and lo <= prod <= hi:
+            found.append(list(chosen))
+        if len(chosen) >= max_legs:
+            return
+        for i in range(start, n):
+            leg = legs[i]
+            nxt = prod * leg["odds"]
+            if nxt > hi:
+                break                       # sorted ascending, so later legs only go higher
+            if games.get(leg["event_id"], 0) >= per_game:
+                continue
+            if any(c["player"] == leg["player"] for c in chosen):
+                continue
+            chosen.append(leg)
+            games[leg["event_id"]] = games.get(leg["event_id"], 0) + 1
+            go(i + 1, chosen, nxt, games)
+            games[leg["event_id"]] -= 1
+            chosen.pop()
+
+    go(0, [], 1.0, {})
+    out = [summarize(c) for c in found]
+    out.sort(key=lambda s: (s["edge"], s["p_blend"]), reverse=True)
+    return out[:top], nodes[0] > NODE_LIMIT
+
+
+def summarize(chosen):
+    dec = 1.0
+    pb = pm = 1.0
+    pk = 1.0
+    all_market = True
+    for l in chosen:
+        dec *= l["odds"]
+        pb *= l["p_blend"]
+        pm *= l["p_model"]
+        if l["p_market"] is None:
+            all_market = False
+        else:
+            pk *= l["p_market"]
+    return {
+        "legs": chosen, "decimal": dec, "american": decimal_to_american(dec),
+        "p_blend": pb, "p_model": pm, "p_market": pk if all_market else None,
+        "edge": pb * dec - 1, "edge_model": pm * dec - 1,
+        "edge_market": pk * dec - 1 if all_market else None,
+        "one_in": 1 / pb if pb > 0 else None,
+        "fair_american": decimal_to_american(1 / pb) if pb > 0 and 1 / pb > 1 else None,
+        "n_games": len({l["event_id"] for l in chosen}),
+    }
+
+
+def build(params):
+    """params: target (american, e.g. 2000), tol (0.1-0.3), min_legs, max_legs,
+    leagues (['nba','nfl']), pool ('leans'|'models'|'slight'), per_game, skip_hist"""
+    import picks
+    try:
+        target = float(params.get("target", 2000))
+    except (TypeError, ValueError):
+        return {"error": "Enter the target as a number, like 2000 for +2000."}
+    if target <= 0:
+        return {"error": "Enter a positive target like 500 or 2000."}
+    target_dec = 1 + target / 100
+    tol = min(0.4, max(0.05, float(params.get("tol", 0.15))))
+    min_legs = max(2, min(8, int(params.get("min_legs", 2))))
+    max_legs = max(min_legs, min(8, int(params.get("max_legs", 6))))
+    per_game = max(1, min(3, int(params.get("per_game", 1))))
+    min_rank = {"leans": 3, "slight": 2, "models": 1.5}.get(params.get("pool", "leans"), 3)
+    leagues = [l for l in params.get("leagues", ["nba", "nfl"]) if l in ("nba", "nfl")]
+    skip_hist = bool(params.get("skip_hist", True))
+
+    legs, notes, lines_updated = [], [], {}
+    for lg in leagues:
+        data = picks.build(lg)
+        if data.get("error"):
+            notes.append("%s: %s" % (lg.upper(), data["error"]))
+            continue
+        lines_updated[lg] = data.get("lines_updated")
+        legs += pool_from_rows(data["rows"], lg, min_rank, skip_hist)
+        for n in data.get("news") or []:
+            notes.append("%s: new injury news in %s since your lines were pulled. Those picks are left out." % (lg.upper(), n["game"]))
+    legs.sort(key=lambda l: l["edge"], reverse=True)
+    legs = legs[:MAX_POOL]
+    result = {"pool": len(legs), "notes": notes, "lines_updated": lines_updated,
+              "target": target, "combos": [], "capped": False}
+    if len(legs) < min_legs:
+        result["error"] = ("Only %d eligible picks right now, so there is nothing to combine. "
+                           "Pull FanDuel lines, or widen the pool to include Slight leans or Model views." % len(legs))
+        return result
+    combos, capped = search(legs, target_dec, tol, min_legs, max_legs, per_game)
+    result["combos"] = combos
+    result["capped"] = capped
+    if not combos:
+        lo = decimal_to_american(target_dec * (1 - tol))
+        hi = decimal_to_american(target_dec * (1 + tol))
+        result["error"] = ("No combination of %d to %d legs lands between %s and %s with these picks. "
+                           "Try a wider tolerance, more legs, or a bigger pool." % (min_legs, max_legs, lo, hi))
+    return result

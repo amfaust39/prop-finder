@@ -54,6 +54,10 @@ def settings():
     return user, password, host, port, to
 
 
+def friend_list():
+    return [a.strip() for a in (os.getenv("EMAIL_FRIENDS") or "").split(",") if a.strip()]
+
+
 def send(subject, text_body, html_body=None):
     user, password, host, port, to = settings()
     if not user or not password:
@@ -63,6 +67,9 @@ def send(subject, text_body, html_body=None):
     msg["Subject"] = subject
     msg["From"] = user
     msg["To"] = ", ".join(to)
+    bcc = [a for a in friend_list() if a not in to] if not subject.startswith("Bet results") else []
+    if bcc:
+        msg["Bcc"] = ", ".join(bcc)
     msg.set_content(text_body)
     if html_body:
         msg.add_alternative(html_body, subtype="html")
@@ -80,7 +87,7 @@ def send(subject, text_body, html_body=None):
     except smtplib.SMTPAuthenticationError:
         raise ValueError("The email provider rejected the sign-in. For Gmail you need an app "
                          "password (not your normal password), and 2-Step Verification must be on.")
-    return to
+    return to + bcc
 
 
 # ---------- small helpers ----------

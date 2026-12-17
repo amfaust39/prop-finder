@@ -15,6 +15,7 @@ import gamelines
 import picks
 import daily
 import picksmail
+import parlay
 import projlog
 import projmail
 import props_explore
@@ -491,6 +492,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, gamelines.read_static("common.js"), "application/javascript; charset=utf-8")
         elif url.path == "/mybets":
             self.send(200, gamelines.read_static("bets.html"), "text/html; charset=utf-8")
+        elif url.path == "/parlay":
+            self.send(200, gamelines.read_static("parlay.html"), "text/html; charset=utf-8")
         elif url.path == "/picks":
             self.send(200, gamelines.read_static("picks.html"), "text/html; charset=utf-8")
         elif url.path == "/picksdata":
@@ -575,6 +578,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(picksmail.grade(bool(data.get("email"))))
         elif path == "/proj/trackall":
             self.send_json(daily.track_all(data.get("league", "nba")))
+        elif path == "/parlay/build":
+            self.send_json(parlay.build(data))
         elif path == "/picks/pull":
             self.send_json(picks.pull(data.get("league", "nba"), data.get("games", 3)))
         elif path == "/proj/track":

@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parlay builder</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+  .ctl{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:flex-end;margin-top:10px}
+  .ctl label{display:flex;flex-direction:column;font-size:13px;color:#8b93a7;gap:4px}
+  .ctl label.row{flex-direction:row;align-items:center;gap:6px}
+  .combo{margin-top:14px}
+  .combo .head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:baseline}
+  .combo .big{font-size:24px;font-weight:bold}
+  .leg{padding:8px 0;border-top:1px solid #272c38}
+  .leg .name{font-weight:bold}
+  .leg .sub{color:#8b93a7;font-size:13px}
+  .good{color:#4ade80}
+  .bad{color:#f87171}
+  .warn{color:#e0b050}
+</style>
+</head>
+<body>
+<script src="/common.js"></script>
+<div class="wrap">
+  <h1>Parlay builder</h1>
+  <div class="panel">
+    <b>How it works</b>
+    <div class="muted" style="margin-top:6px">
+      Pick a payout you want, like +2000. The builder looks through your rated picks (the same ones as the Picks
+      page, with FanDuel's real prices) and finds combinations of 2 or more whose combined price lands near it.
+      It ranks them by how likely they are to hit. Legs come from different games by default, because legs in
+      the same game affect each other and the math here assumes they don't.
+      <b>Read the chance first.</b> A +2000 parlay should hit about 1 time in 21 at a fair price, and even
+      good picks only get there a little more often. Nothing here has been tested against FanDuel's prices yet.
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="ctl">
+      <label>Payout I want (+)
+        <input id="target" type="number" min="100" step="50" value="2000" style="width:100px"></label>
+      <label>Allowed range
+        <select id="tol">
+          <option value="0.10">within 10%</option>
+          <option value="0.15" selected>within 15%</option>
+          <option value="0.25">within 25%</option>
+        </select></label>
+      <label>Fewest legs
+        <select id="minlegs"><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+      <label>Most legs
+        <select id="maxlegs"><option>3</option><option>4</option><option>5</option><option selected>6</option><option>7</option><option>8</option></select></label>
+      <label>Legs to use
+        <select id="pool">
+          <option value="leans" selected>Leans only (safest)</option>
+          <option value="slight">Leans and Slight leans</option>
+          <option value="models">Also Model views (experiment)</option>
+        </select></label>
+      <label>Legs per game
+        <select id="pergame">
+          <option value="1" selected>1 (recommended)</option>
+          <option value="2">Up to 2 (they affect each other)</option>
+        </select></label>
+      <label class="row"><input type="checkbox" id="nba" checked> NBA</label>
+      <label class="row"><input type="checkbox" id="nfl" checked> NFL</label>
+      <label class="row"><input type="checkbox" id="skiphist" checked> Skip legs his history disagrees with</label>
+      <button id="go">Build parlays</button>
+    </div>
+    <div id="msg" class="muted" style="margin-top:8px"></div>
+  </div>
+
+  <div id="notes"></div>
+  <div id="out"></div>
+  <p class="muted" style="margin-top:20px">Research output, not betting advice. Ratings are a simple formula, any bet
+    can lose, and lines move. A parlay loses if any one leg misses. Confirm each player is active and the price at
+    the sportsbook before betting.</p>
+</div>
+<script>
+const $ = function (id) { return document.getElementById(id); };
+const pct = function (x) { return x == null ? "n/a" : (x * 100).toFixed(1) + "%"; };
+const sgn = function (x) { return x == null ? "n/a" : (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%"; };
+const NICE = { points: "points", rebounds: "rebounds", assists: "assists", pass_yds: "passing yards",
+               rush_yds: "rushing yards", reception_yds: "receiving yards" };
+const am = function (d) { return PF.american(d); };
+
+function legLine(l) {
+  const d = PF.el("div", "leg");
+  const top = PF.el("div", "");
+  top.appendChild(PF.el("span", "name", l.player + " " + l.side + " " + l.line + " " + (NICE[l.stat] || l.stat)));
+  top.appendChild(PF.el("span", "sub", "  " + am(l.odds) + " at FanDuel, " + l.label));
+  d.appendChild(top);
+  const when = new Date(l.commence);
+  d.appendChild(PF.el("div", "sub", l.game + (isNaN(when) ? "" : ", " + PF.until(when.getTime()))));
+  d.appendChild(PF.el("div", "sub", "chance: blend " + pct(l.p_blend) + " | model alone " + pct(l.p_model) +
+    " | market alone " + pct(l.p_market)));
+  if (l.hist) {
+    d.appendChild(PF.el("div", "sub", "history: " + l.side + " in " + l.hist.l10_hits + " of his last " + l.hist.l10_n +
+      (l.hist.season_n ? ", " + l.hist.season_hits + " of " + l.hist.season_n + " this season" : "")));
+  }
+  l.warnings.forEach(function (w) { d.appendChild(PF.el("div", "warn", w)); });
+  return d;
+}
+
+function slipText(c) {
+  const lines = ["Parlay " + c.american + " (" + c.legs.length + " legs)"];
+  c.legs.forEach(function (l) {
+    lines.push("- " + l.player + " " + l.side + " " + l.line + " " + (NICE[l.stat] || l.stat) + " (" + am(l.odds) + ", " + l.game + ")");
+  });
+  return lines.join("\n");
+}
+
+function card(c, i) {
+  const p = PF.el("div", "panel combo");
+  const head = PF.el("div", "head");
+  head.appendChild(PF.el("div", "big", "#" + (i + 1) + "  " + c.american));
+  head.appendChild(PF.el("div", "", "hits about " + pct(c.p_blend) + " of the time (1 in " + Math.round(c.one_in) + ")"));
+  p.appendChild(head);
+  const fair = c.fair_american ? ", which would be fair at " + c.fair_american : "";
+  p.appendChild(PF.el("div", "muted", c.legs.length + " legs in " + c.n_games + " game" + (c.n_games === 1 ? "" : "s") +
+    ". Pays " + c.american + " at FanDuel's prices" + fair + "."));
+  const e = PF.el("div", c.edge > 0 ? "good" : "bad",
+    "Edge " + sgn(c.edge) + " on the blend | model alone " + sgn(c.edge_model) + " | market alone " + sgn(c.edge_market));
+  e.style.marginTop = "6px";
+  p.appendChild(e);
+  if (c.edge_market != null && c.edge_market < 0) {
+    p.appendChild(PF.el("div", "warn", "The market's own prices make this parlay a losing price. It only has an edge if the model is right."));
+  }
+  c.legs.forEach(function (l) { p.appendChild(legLine(l)); });
+  const b = PF.el("button", "", "Copy the slip");
+  b.style.marginTop = "10px";
+  b.onclick = function () {
+    const t = slipText(c);
+    if (navigator.clipboard) { navigator.clipboard.writeText(t); b.textContent = "Copied"; }
+    else { prompt("Copy this:", t); }
+  };
+  p.appendChild(b);
+  return p;
+}
+
+$("go").onclick = function () {
+  const leagues = [];
+  if ($("nba").checked) leagues.push("nba");
+  if ($("nfl").checked) leagues.push("nfl");
+  if (!leagues.length) { $("msg").textContent = "Tick NBA, NFL, or both."; return; }
+  $("go").disabled = true;
+  $("msg").textContent = "Building... this can take several seconds.";
+  $("out").innerHTML = "";
+  $("notes").innerHTML = "";
+  PF.post("/parlay/build", {
+    target: Number($("target").value), tol: Number($("tol").value),
+    min_legs: Number($("minlegs").value), max_legs: Number($("maxlegs").value),
+    pool: $("pool").value, per_game: Number($("pergame").value),
+    leagues: leagues, skip_hist: $("skiphist").checked
+  }).then(function (r) {
+    $("go").disabled = false;
+    if (r.error && !r.combos) { $("msg").textContent = r.error; return; }
+    $("msg").textContent = (r.pool || 0) + " eligible picks searched" +
+      (r.error ? ". " + r.error : "; showing the " + r.combos.length + " most likely near +" + r.target + ".") +
+      (r.capped ? " The search was cut short, so narrow the legs or the pool." : "");
+    (r.notes || []).forEach(function (n) {
+      const d = PF.el("div", "panel"); d.appendChild(PF.el("div", "warn", n)); $("notes").appendChild(d);
+    });
+    (r.combos || []).forEach(function (c, i) { $("out").appendChild(card(c, i)); });
+  }).catch(function (e) { $("go").disabled = false; $("msg").textContent = "Something went wrong: " + e; });
+};
+</script>
+</body>
+</html>
