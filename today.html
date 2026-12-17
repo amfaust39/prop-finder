@@ -20,6 +20,7 @@
   <div id="cards" class="cards"></div>
   <div class="toolbar">
     <button id="gradeall">Grade everything</button>
+    <label class="muted"><input type="checkbox" id="emailafter"> email me the results after</label>
     <span class="muted">settles your bets and the prediction log from final box scores. Use it the morning after games.</span>
   </div>
   <div id="gmsg" class="muted"></div>
@@ -168,6 +169,14 @@ function leagueCard(lg, info) {
   const bar2 = PF.el("div", "toolbar");
   bar2.appendChild(btn2);
   bar2.appendChild(link);
+  const mailBtn = PF.el("button", "ghost", "Email the picks");
+  mailBtn.onclick = function () {
+    box2.textContent = "Sending email...";
+    PF.post("/email/picks", { kind: "rated", league: lg })
+      .then(function (res) { box2.textContent = res.ok ? res.message : "Email failed: " + res.error; })
+      .catch(function (e) { box2.textContent = "Email failed: " + e.message; });
+  };
+  bar2.appendChild(mailBtn);
   card.appendChild(step(2, "Review the picks",
     [PF.el("div", "muted", "Rated picks for games that haven't started. Read the injury and news notes first."),
      bar2, box2]));
@@ -234,13 +243,13 @@ $("gradeall").onclick = function () {
   const btn = this;
   btn.disabled = true;
   $("gmsg").textContent = "Grading... this can take a minute.";
-  PF.post("/grade/all")
+  PF.post("/grade/all", { email: $("emailafter").checked })
     .then(function (res) {
       if (!res.ok) { $("gmsg").textContent = "Error: " + res.error; return; }
       const p = res.preds || {};
       $("gmsg").textContent = "Bets settled: " + res.bets_changed + ". Predictions graded: " + (p.graded || 0) +
         ", void " + (p.void || 0) + ", waiting " + (p.waiting || 0) +
-        (p.problems ? ", could not check " + p.problems : "") + ". See Results.";
+        (p.problems ? ", could not check " + p.problems : "") + ". See Results." + (res.email ? " " + (res.email.ok ? res.email.message : "Email failed: " + res.email.error) : "");
       load();
     })
     .catch(function (e) { $("gmsg").textContent = "Error: " + e.message; })

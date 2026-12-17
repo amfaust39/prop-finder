@@ -14,6 +14,7 @@ import emailer
 import gamelines
 import picks
 import daily
+import picksmail
 import projlog
 import projmail
 import props_explore
@@ -561,9 +562,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/bets/autosettle":
             self.send_json(auto_settle())
         elif path == "/email/picks":
-            self.send_json(emailer.run("picks:" + str(data.get("league", "nfl"))))
+            self.send_json(picksmail.run(str(data.get("kind", "picks")), str(data.get("league", "nfl"))))
         elif path == "/email/results":
-            self.send_json(emailer.run("results"))
+            self.send_json(picksmail.run("results"))
         elif path == "/lines/refresh":
             self.send_json(gamelines.refresh(data.get("league", "ncaab")))
         elif path == "/lines/log":
@@ -571,7 +572,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/email/projections":
             self.send_json(projmail.run(str(data.get("league", "nba")), str(data.get("stat", "all")), str(data.get("range", "all")), str(data.get("search", ""))))
         elif path == "/grade/all":
-            self.send_json(daily.grade_everything())
+            self.send_json(picksmail.grade(bool(data.get("email"))))
         elif path == "/proj/trackall":
             self.send_json(daily.track_all(data.get("league", "nba")))
         elif path == "/picks/pull":

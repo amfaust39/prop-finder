@@ -12,6 +12,8 @@
   <h1>Results</h1>
   <div class="toolbar">
     <button id="grade">Grade everything</button>
+    <button id="emailres" class="ghost">Email results</button>
+    <label class="muted"><input type="checkbox" id="emailafter"> email me after grading</label>
     <span id="gmsg" class="muted"></span>
   </div>
   <h2>Your bets</h2>
@@ -171,17 +173,24 @@ function load() {
   });
 }
 
+$("emailres").onclick = function () {
+  $("gmsg").textContent = "Sending email...";
+  PF.post("/email/results")
+    .then(function (res) { $("gmsg").textContent = res.ok ? res.message : "Email failed: " + res.error; })
+    .catch(function (e) { $("gmsg").textContent = "Email failed: " + e.message; });
+};
+
 $("grade").onclick = function () {
   const btn = this;
   btn.disabled = true;
   $("gmsg").textContent = "Grading... this can take a minute.";
-  PF.post("/grade/all")
+  PF.post("/grade/all", { email: $("emailafter").checked })
     .then(function (res) {
       if (!res.ok) { $("gmsg").textContent = "Error: " + res.error; return; }
       const p = res.preds || {};
       $("gmsg").textContent = "Bets settled: " + res.bets_changed + ". Predictions graded: " + (p.graded || 0) +
         ", void " + (p.void || 0) + ", waiting " + (p.waiting || 0) +
-        (p.problems ? ", could not check " + p.problems : "") + ".";
+        (p.problems ? ", could not check " + p.problems : "") + "." + (res.email ? " " + (res.email.ok ? res.email.message : "Email failed: " + res.email.error) : "");
       load();
     })
     .catch(function (e) { $("gmsg").textContent = "Error: " + e.message; })
