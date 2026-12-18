@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 MAX_POOL = 28            # most legs the search will consider
 NODE_LIMIT = 1500000     # safety stop for the search
 RANK = {"Strong lean": 4, "Lean": 3, "Slight lean": 2, "Model view": 1.5}
+SKIP_ANY = ("Stale lines", "Check news")      # never used, even in the widest pool
 
 
 def american_to_decimal(a):
@@ -57,7 +58,7 @@ def pool_from_rows(rows, league, min_rank=3, skip_history_disagrees=True,
     now = now or datetime.now(timezone.utc)
     legs = []
     for r in rows:
-        if RANK.get(r.get("label"), 0) < min_rank:
+        if RANK.get(r.get("label"), 0) < min_rank or r.get("label") in SKIP_ANY:
             continue
         start = _parse(r.get("commence"))
         if start is not None and start <= now:
@@ -119,6 +120,43 @@ def search(legs, target_dec, tol=0.15, min_legs=2, max_legs=6, per_game=1, top=1
     return out[:top], nodes[0] > NODE_LIMIT
 
 
+def search_chance(legs, target_p, tol=0.25, min_legs=2, max_legs=6, per_game=1, top=10):
+    """Combinations whose combined chance of winning is within tol of the target
+    (tol 0.25 around 20% means 15% to 25%). Ranked by expected profit per $1."""
+    lo, hi = target_p * (1 - tol), target_p * (1 + tol)
+    legs = sorted([l for l in legs if l["p_blend"] >= lo], key=lambda l: l["p_blend"], reverse=True)
+    n = len(legs)
+    found, nodes = [], [0]
+
+    def go(start, chosen, prod, games):
+        if nodes[0] > NODE_LIMIT:
+            return
+        nodes[0] += 1
+        if len(chosen) >= min_legs and lo <= prod <= hi:
+            found.append(list(chosen))
+        if len(chosen) >= max_legs:
+            return
+        for i in range(start, n):
+            leg = legs[i]
+            nxt = prod * leg["p_blend"]
+            if nxt < lo:
+                break                       # sorted by chance, so later legs only lower it
+            if games.get(leg["event_id"], 0) >= per_game:
+                continue
+            if any(c["player"] == leg["player"] for c in chosen):
+                continue
+            chosen.append(leg)
+            games[leg["event_id"]] = games.get(leg["event_id"], 0) + 1
+            go(i + 1, chosen, nxt, games)
+            games[leg["event_id"]] -= 1
+            chosen.pop()
+
+    go(0, [], 1.0, {})
+    out = [summarize(c) for c in found]
+    out.sort(key=lambda s: (s["edge"], s["decimal"]), reverse=True)
+    return out[:top], nodes[0] > NODE_LIMIT
+
+
 def summarize(chosen):
     dec = 1.0
     pb = pm = 1.0
@@ -147,18 +185,23 @@ def build(params):
     """params: target (american, e.g. 2000), tol (0.1-0.3), min_legs, max_legs,
     leagues (['nba','nfl']), pool ('leans'|'models'|'slight'), per_game, skip_hist"""
     import picks
+    by_chance = params.get("mode") == "chance"
     try:
-        target = float(params.get("target", 2000))
+        target = float(params.get("win_pct" if by_chance else "target", 2000))
     except (TypeError, ValueError):
-        return {"error": "Enter the target as a number, like 2000 for +2000."}
-    if target <= 0:
+        return {"error": "Enter a number."}
+    if by_chance:
+        if not 1 <= target <= 90:
+            return {"error": "Enter a chance of winning between 1 and 90 percent, like 20."}
+        target_p = target / 100
+    elif target <= 0:
         return {"error": "Enter a positive target like 500 or 2000."}
     target_dec = 1 + target / 100
     tol = min(0.4, max(0.05, float(params.get("tol", 0.15))))
     min_legs = max(2, min(8, int(params.get("min_legs", 2))))
     max_legs = max(min_legs, min(8, int(params.get("max_legs", 6))))
     per_game = max(1, min(3, int(params.get("per_game", 1))))
-    min_rank = {"leans": 3, "slight": 2, "models": 1.5}.get(params.get("pool", "leans"), 3)
+    min_rank = {"leans": 3, "slight": 2, "models": 1.5, "any": 0}.get(params.get("pool", "leans"), 3)
     leagues = [l for l in params.get("leagues", ["nba", "nfl"]) if l in ("nba", "nfl")]
     skip_hist = bool(params.get("skip_hist", True))
     include_alts = bool(params.get("alts"))
@@ -179,12 +222,20 @@ def build(params):
                 notes.append("%s: could not add alternate rungs (%s)." % (lg.upper(), e))
         for n in data.get("news") or []:
             notes.append("%s: new injury news in %s since your lines were pulled. Those picks are left out." % (lg.upper(), n["game"]))
-    legs = limit_per_player(legs)[:MAX_POOL]
+    legs = limit_per_player(legs)[:MAX_POOL + (12 if by_chance else 0)]
     result = {"pool": len(legs), "notes": notes, "lines_updated": lines_updated,
-              "target": target, "combos": [], "capped": False}
+              "target": target, "combos": [], "capped": False, "mode": "chance" if by_chance else "payout"}
     if len(legs) < min_legs:
         result["error"] = ("Only %d eligible picks right now, so there is nothing to combine. "
                            "Pull FanDuel lines, or widen the pool to include Slight leans or Model views." % len(legs))
+        return result
+    if by_chance:
+        combos, capped = search_chance(legs, target_p, tol, min_legs, max_legs, per_game)
+        result["combos"], result["capped"] = combos, capped
+        if not combos:
+            result["error"] = ("No combination of %d to %d legs lands between %.0f%% and %.0f%% chance with these picks. "
+                               "Try a wider range, a different number of legs, or a bigger pool."
+                               % (min_legs, max_legs, target * (1 - tol), target * (1 + tol)))
         return result
     combos, capped = search(legs, target_dec, tol, min_legs, max_legs, per_game)
     result["combos"] = combos

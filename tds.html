@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Touchdowns</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+  .tag.lean{background:#166534;color:#dcfce7}
+  .tag.slight{background:#713f12;color:#fde68a}
+  .tag.model{background:#1e3a5f;color:#cfe3ff}
+  .tag.news{background:#4c1d95;color:#ddd6fe}
+  .ctl{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:flex-end;margin-top:8px}
+  .ctl label{display:flex;flex-direction:column;font-size:13px;color:#8b93a7;gap:4px}
+  tr.row{cursor:pointer}
+  tr.det td{background:#12151b}
+</style>
+</head>
+<body>
+<script src="/common.js"></script>
+<div class="wrap">
+  <h1>Touchdown scorers</h1>
+  <div class="panel">
+    <b>How to read this in 20 seconds</b>
+    <div class="muted" style="margin-top:6px">
+      <b>Model</b> is the model's chance the player scores (anytime tab) or scores the first touchdown of the game.
+      It looks at how close to the goal line each player gets the ball (red-zone targets and goal-line carries count
+      the most) and how many points the game's betting total and spread say the team will score.
+      <b>Others</b> is what the other books' prices imply after taking their fee out.
+      These markets carry a heavy fee, so the honest answer for most rows is <b>No bet</b>. A row only gets a rating when
+      the model and the other books both say FanDuel's price is too long. Nothing here has been tested against betting
+      results yet. <b>Click a row for the reasons.</b>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="ctl">
+      <label>Games to pull (2 credits each)
+        <select id="games"><option>1</option><option>2</option><option>3</option></select></label>
+      <button id="pull">Pull FanDuel TD prices</button>
+    </div>
+    <div id="pmsg" class="muted" style="margin-top:8px"></div>
+  </div>
+  <div class="toolbar">
+    <select id="kind"><option value="anytime">Anytime touchdown</option><option value="first">First touchdown</option></select>
+    <select id="view">
+      <option value="leans">Leans and Slight leans</option>
+      <option value="model" selected>Also Model views</option>
+      <option value="all">Everyone</option>
+    </select>
+    <input type="text" id="search" placeholder="Search a player">
+    <button id="logshown" class="ghost">Paper-track the Leans shown ($1 each)</button>
+    <button id="logall" class="ghost">Paper-track every row shown (to test the model)</button>
+    <button id="grade" class="ghost">Grade finished games</button>
+  </div>
+  <div id="info" class="muted">Loading...</div>
+  <div id="notes"></div>
+  <div class="panel" style="padding:0;overflow-x:auto">
+    <table>
+      <thead><tr><th>Rating</th><th>Player</th><th>FanDuel</th><th>Model</th><th>Others</th><th>Edge</th><th></th></tr></thead>
+      <tbody id="body"></tbody>
+    </table>
+  </div>
+  <div class="panel" id="report" style="margin-top:16px"></div>
+  <p class="muted" style="margin-top:20px">Research output, not betting advice. Ratings are a simple formula, any bet
+    can lose, and lines move. Confirm the player is active and the price at the sportsbook before betting.</p>
+</div>
+<script>
+const $ = function (id) { return document.getElementById(id); };
+const pct = function (x) { return x == null ? "n/a" : (x * 100).toFixed(1) + "%"; };
+const sgn = function (x) { return x == null ? "n/a" : (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%"; };
+const RANK = { "Lean": 3, "Slight lean": 2, "Model view": 1.5, "Check news": 1, "No bet": 0 };
+const CLS = { "Lean": "lean", "Slight lean": "slight", "Model view": "model", "Check news": "news" };
+let DATA = null, OPEN = null;
+
+function visible() {
+  const v = $("view").value, q = $("search").value.trim().toLowerCase(), now = Date.now();
+  return DATA.rows.filter(function (r) {
+    if (new Date(r.commence).getTime() <= now) return false;
+    if (q && r.player.toLowerCase().indexOf(q) === -1) return false;
+    const k = RANK[r.label] || 0;
+    if (v === "leans") return k >= 2;
+    if (v === "model") return k >= 1.5;
+    return true;
+  });
+}
+
+function entry(r, stake) {
+  return { kind: r.kind, player: r.player, pid: r.pid, team: r.team, game: r.game, game_id: r.game_id,
+           commence: r.commence, odds: r.odds, p_model: r.p_model, p_market: r.p_market, label: r.label,
+           stake: stake, paper: true };
+}
+
+function render() {
+  const body = $("body");
+  body.innerHTML = "";
+  if (!DATA || !DATA.rows) return;
+  const list = visible().slice(0, 300);
+  list.forEach(function (r) {
+    const tr = PF.el("tr", "row");
+    const c1 = PF.el("td");
+    c1.appendChild(PF.el("span", "tag " + (CLS[r.label] || ""), r.label));
+    tr.appendChild(c1);
+    const c2 = PF.el("td");
+    c2.appendChild(PF.el("div", "", r.player + " (" + r.team + (r.pos ? ", " + r.pos : "") + ")"));
+    c2.appendChild(PF.el("div", "muted", r.game + ", " + PF.until(new Date(r.commence).getTime())));
+    tr.appendChild(c2);
+    tr.appendChild(PF.el("td", "", PF.american(r.odds)));
+    tr.appendChild(PF.el("td", "", pct(r.p_model)));
+    tr.appendChild(PF.el("td", "", pct(r.p_market)));
+    tr.appendChild(PF.el("td", r.edge > 0 ? "good" : "bad", sgn(r.edge)));
+    const c7 = PF.el("td");
+    const b = PF.el("button", "ghost", "Track");
+    b.onclick = function (e) {
+      e.stopPropagation();
+      PF.post("/tds/track", { entries: [entry(r, 1)] }).then(function (res) {
+        $("info").textContent = res.added ? "Tracked (paper, $1)." : "Already tracked.";
+      });
+    };
+    c7.appendChild(b);
+    tr.appendChild(c7);
+    tr.onclick = function () { OPEN = OPEN === r ? null : r; render(); };
+    body.appendChild(tr);
+    if (OPEN === r) {
+      const d = PF.el("tr", "det");
+      const td = PF.el("td"); td.colSpan = 7;
+      td.appendChild(PF.el("div", "muted", "edge: blend " + sgn(r.edge) + " | model alone " + sgn(r.edge_model) +
+        " | against the other books " + sgn(r.edge_market)));
+      r.why.forEach(function (w) { td.appendChild(PF.el("div", w[1] ? "warn" : "muted", w[0])); });
+      d.appendChild(td);
+      body.appendChild(d);
+    }
+  });
+  $("info").textContent = list.length + " players shown" + (DATA.prices_updated ? ". FanDuel prices pulled " + DATA.prices_updated + "." : ".");
+}
+
+function load() {
+  $("info").textContent = "Loading... the first time can take a minute (it reads real play-by-play data).";
+  $("body").innerHTML = "";
+  $("notes").innerHTML = "";
+  fetch("/tdsdata?kind=" + $("kind").value).then(function (r) { return r.json(); }).then(function (d) {
+    DATA = d;
+    if (d.error) { $("info").textContent = d.error; return; }
+    (d.notes || []).forEach(function (n) {
+      const p = PF.el("div", "panel"); p.appendChild(PF.el("div", "muted", n)); $("notes").appendChild(p);
+    });
+    (d.games || []).forEach(function (g) {
+      const p = PF.el("div", "panel");
+      const teams = Object.keys(g.implied).map(function (t) { return t + " about " + g.implied[t].toFixed(1) + " points"; }).join(", ");
+      p.appendChild(PF.el("div", "muted", g.game + ": " + teams + ". " + Object.values(g.rz).join(". ") + "."));
+      if (g.out.length) p.appendChild(PF.el("div", "muted", "Out: " + g.out.map(function (o) { return o.name; }).join(", ")));
+      $("notes").appendChild(p);
+    });
+    render();
+  });
+  report();
+}
+
+function report() {
+  fetch("/tdreport").then(function (r) { return r.json(); }).then(function (d) {
+    const box = $("report");
+    box.innerHTML = "";
+    box.appendChild(PF.el("b", "", "Tracked touchdown bets"));
+    if (!d.groups.length) {
+      box.appendChild(PF.el("div", "muted", d.pending ? d.pending + " tracked, waiting for games to finish. Click Grade finished games after they end." : "Nothing tracked yet."));
+      return;
+    }
+    d.groups.forEach(function (g) {
+      box.appendChild(PF.el("div", "muted", (g.kind === "first" ? "First TD" : "Anytime TD") + ", " + g.label + ": " + g.won + " of " + g.n +
+        " hit (the model expected " + g.model_expected + "). Profit " + (g.profit >= 0 ? "+" : "") + "$" + g.profit.toFixed(2) + " on $" + g.staked.toFixed(2) + " staked."));
+    });
+    if (d.pending) box.appendChild(PF.el("div", "muted", d.pending + " still waiting."));
+  });
+}
+
+$("kind").onchange = function () { OPEN = null; load(); };
+$("view").onchange = render;
+$("search").oninput = render;
+
+$("pull").onclick = function () {
+  $("pull").disabled = true;
+  $("pmsg").textContent = "Pulling... about 2 credits per game.";
+  PF.post("/tds/pull", { games: Number($("games").value) }).then(function (r) {
+    $("pull").disabled = false;
+    if (!r.ok) { $("pmsg").textContent = r.error; return; }
+    $("pmsg").textContent = "Pulled " + r.games + " game(s), " + (r.cost || "?") + " credits." +
+      (r.errors && r.errors.length ? " Problems: " + r.errors.join("; ") : "");
+    PF.refreshCredits();
+    load();
+  }).catch(function (e) { $("pull").disabled = false; $("pmsg").textContent = "Error: " + e; });
+};
+
+async function trackMany(rows, label) {
+  if (!rows.length) { $("info").textContent = "Nothing to track in the current view."; return; }
+  if (!confirm("Paper-track " + rows.length + " " + label + " at $1 each?")) return;
+  const res = await PF.post("/tds/track", { entries: rows.map(function (r) { return entry(r, 1); }) });
+  $("info").textContent = "Tracked " + res.added + (res.skipped ? " (" + res.skipped + " already tracked)" : "") + ".";
+}
+$("logshown").onclick = function () { trackMany(visible().filter(function (r) { return r.label === "Lean"; }).slice(0, 25), "Leans"); };
+$("logall").onclick = function () { trackMany(visible().slice(0, 60), "rows"); };
+$("grade").onclick = function () {
+  PF.post("/tds/grade", {}).then(function (r) {
+    $("info").textContent = r.error || (r.message || ("Graded " + r.graded + "."));
+    report();
+  });
+};
+
+load();
+</script>
+</body>
+</html>

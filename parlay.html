@@ -27,9 +27,10 @@
   <div class="panel">
     <b>How it works</b>
     <div class="muted" style="margin-top:6px">
-      Pick a payout you want, like +2000. The builder looks through your rated picks (the same ones as the Picks
-      page, with FanDuel's real prices) and finds combinations of 2 or more whose combined price lands near it.
-      It ranks them by how likely they are to hit. Legs come from different games by default, because legs in
+      Choose how you want to build it. <b>By chance of winning:</b> say 20% and it finds combinations whose combined
+      chance (by the model and the market together) is near 20%, then shows the best-paying and best-value first.
+      <b>By payout:</b> say +2000 and it finds combinations near that price. Either way it uses the same rated picks as
+      the Picks page, with FanDuel's real prices. Legs come from different games by default, because legs in
       the same game affect each other and the math here assumes they don't.
       <b>Read the chance first.</b> A +2000 parlay should hit about 1 time in 21 at a fair price, and even
       good picks only get there a little more often. Nothing here has been tested against FanDuel's prices yet.
@@ -38,13 +39,16 @@
 
   <div class="panel">
     <div class="ctl">
-      <label>Payout I want (+)
-        <input id="target" type="number" min="100" step="50" value="2000" style="width:100px"></label>
+      <label>Build by
+        <select id="mode"><option value="chance" selected>Chance of winning</option><option value="payout">Payout</option></select></label>
+      <label><span id="tlabel">Chance of winning I want (%)</span>
+        <input id="target" type="number" min="1" step="1" value="20" style="width:100px"></label>
       <label>Allowed range
         <select id="tol">
           <option value="0.10">within 10%</option>
-          <option value="0.15" selected>within 15%</option>
-          <option value="0.25">within 25%</option>
+          <option value="0.15">within 15%</option>
+          <option value="0.25" selected>within 25%</option>
+          <option value="0.4">within 40%</option>
         </select></label>
       <label>Fewest legs
         <select id="minlegs"><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
@@ -52,9 +56,10 @@
         <select id="maxlegs"><option>3</option><option>4</option><option>5</option><option selected>6</option><option>7</option><option>8</option></select></label>
       <label>Legs to use
         <select id="pool">
-          <option value="leans" selected>Leans only (safest)</option>
+          <option value="leans">Leans only (safest)</option>
           <option value="slight">Leans and Slight leans</option>
-          <option value="models">Also Model views (experiment)</option>
+          <option value="models" selected>Also Model views</option>
+          <option value="any">Everything priced (always shows something)</option>
         </select></label>
       <label>Legs per game
         <select id="pergame">
@@ -138,6 +143,12 @@ function card(c, i) {
   return p;
 }
 
+$("mode").onchange = function () {
+  const c = $("mode").value === "chance";
+  $("tlabel").textContent = c ? "Chance of winning I want (%)" : "Payout I want (+)";
+  $("target").value = c ? 20 : 2000;
+};
+
 $("go").onclick = function () {
   const leagues = [];
   if ($("nba").checked) leagues.push("nba");
@@ -148,7 +159,7 @@ $("go").onclick = function () {
   $("out").innerHTML = "";
   $("notes").innerHTML = "";
   PF.post("/parlay/build", {
-    target: Number($("target").value), tol: Number($("tol").value),
+    mode: $("mode").value, win_pct: Number($("target").value), target: Number($("target").value), tol: Number($("tol").value),
     min_legs: Number($("minlegs").value), max_legs: Number($("maxlegs").value),
     pool: $("pool").value, per_game: Number($("pergame").value),
     leagues: leagues, skip_hist: $("skiphist").checked, alts: $("alts").checked
@@ -156,7 +167,7 @@ $("go").onclick = function () {
     $("go").disabled = false;
     if (r.error && !r.combos) { $("msg").textContent = r.error; return; }
     $("msg").textContent = (r.pool || 0) + " eligible picks searched" +
-      (r.error ? ". " + r.error : "; showing the " + r.combos.length + " most likely near +" + r.target + ".") +
+      (r.error ? ". " + r.error : r.mode === "chance" ? "; showing the " + r.combos.length + " best-value combinations near a " + r.target + "% chance." : "; showing the " + r.combos.length + " most likely near +" + r.target + ".") +
       (r.capped ? " The search was cut short, so narrow the legs or the pool." : "");
     (r.notes || []).forEach(function (n) {
       const d = PF.el("div", "panel"); d.appendChild(PF.el("div", "warn", n)); $("notes").appendChild(d);

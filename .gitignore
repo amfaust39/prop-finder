@@ -19,3 +19,4 @@ nba_logs_*.json
 lines_*.json
 predictions*.json
 email_preview*.html
+Add-Content .gitignore "td_log.json","tds_nfl.json","app.py.bak","common.js.bak"

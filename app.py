@@ -456,6 +456,20 @@ class Handler(BaseHTTPRequestHandler):
         self.send(code, json.dumps(obj), "application/json")
 
     def do_GET(self):
+        if self.path.split("?")[0] in ("/tds", "/tdsdata", "/tdreport"):  # TD page
+                    import tds, urllib.parse
+                    _p = self.path.split("?")[0]
+                    if _p == "/tds":
+                        self.send(200, gamelines.read_static("tds.html"), "text/html; charset=utf-8")
+                    elif _p == "/tdsdata":
+                        _q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                        try:
+                            self.send_json(tds.build((_q.get("kind") or ["anytime"])[0]))
+                        except Exception as _e:
+                            self.send_json({"error": "Touchdown page error: " + str(_e), "rows": []})
+                    else:
+                        self.send_json(tds.report())
+                    return
         url = urlparse(self.path)
         query = parse_qs(url.query)
         league = query.get("league", ["nba"])[0]
@@ -544,6 +558,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send(404, "Not found", "text/plain")
 
     def do_POST(self):
+        if self.path.split("?")[0] in ("/tds/pull", "/tds/track", "/tds/grade"):  # TD page
+                    import tds, json as _json
+                    _n = int(self.headers.get("Content-Length") or 0)
+                    _d = _json.loads(self.rfile.read(_n) or b"{}")
+                    _p = self.path.split("?")[0]
+                    try:
+                        if _p == "/tds/pull":
+                            self.send_json(tds.pull(_d.get("games", 1)))
+                        elif _p == "/tds/track":
+                            self.send_json(tds.track(_d.get("entries", [])))
+                        else:
+                            self.send_json(tds.grade())
+                    except Exception as _e:
+                        self.send_json({"ok": False, "error": str(_e)})
+                    return
         # Requiring JSON blocks other websites from triggering these actions.
         if "application/json" not in self.headers.get("Content-Type", ""):
             self.send(400, "Expected JSON", "text/plain")
